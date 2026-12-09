@@ -38,52 +38,16 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 ## Installation
 
-### Building from Source
+See [supported platforms](/getting-started#supported-platforms) for the package matrix. WSL2 x64 uses Linux x64 CLI archives. Native Windows support is retired across Sentinel.
 
-Sentinel is written in Go. You need Go 1.26.10 or later installed on your system.
-
-**Development build** (includes debug mode support):
-
-```bash
-git clone <repository-url>
-cd sentinel
-go build -tags dev -o sentinel ./cmd/sentinel
-```
-
-The `-tags dev` flag enables development features, including `api.debug_mode`. This mode permits operation without authentication tokens.
-
-Use this build for local development and tests.
-
-**Release build** (production, smaller binary, no debug mode):
-
-```bash
-go build -ldflags="-s -w" -o sentinel ./cmd/sentinel
-```
-
-The `-ldflags="-s -w"` flags strip the symbol table and debug information, producing a smaller binary. Release builds enforce that `api.debug_mode` cannot be set to `true` -- the harness will refuse to start if debug mode is enabled in the configuration.
-
-**On Windows:**
-
-```bash
-go build -tags dev -o sentinel.exe ./cmd/sentinel
-```
-
-After building, the binary is available as `./sentinel` (or `./sentinel.exe` on Windows). You can copy it anywhere on your system or add it to your PATH.
-
-**Make sure that the installation works:**
-
-```bash
-./sentinel version
-# Output: sentinel version v0.1.1-dev
-```
-
-### Build Script
-
-The repository includes a convenience build script. `./build.sh` calls `scripts/build.py` and builds both binaries: `sndev` (dev tags) and `snprod` (stripped production). There is no `-r` flag.
+From the Sentinel checkout, build with the Go version in `go.mod`, a C compiler, Python 3, and Node.js with npm:
 
 ```bash
 ./build.sh
+./sndev -p /path/to/sre version
 ```
+
+Use `sndev` for local development and tests. It supports `api.debug_mode`. Use the stripped `snprod` build for registered production harnesses. Production builds require authentication and refuse to start with debug mode enabled. In the examples below, substitute the path to your chosen binary for `sentinel`.
 
 ---
 
