@@ -89,10 +89,10 @@ Fixture CI does not require a running harness. To validate RAG against a real SR
 
 ```bash
 ./build.sh
-sentinel harness start -p /path/to/sre
+./sndev -p /path/to/sre harness start
 ```
 
-Windows-only alternative: `./build.ps1` then `.\sentinel.exe harness start -p /path/to/sre`.
+On Windows x64, run these commands inside WSL2. [Supported platforms](/getting-started#supported-platforms)
 
 Example local target (sibling of the harness repo): `$SRE` or `/home/$USER/sre/test` with kits `sn.roadmap-fixtures`, `sn.core-rag`, `sn.eg-rag-chat`. Run `sn-roadmap-fixtures:rag_guard_smoke` or inspect `/rag` overview evaluation panel.
 

@@ -93,10 +93,16 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 **Required:**
 - **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
-**Operating system support:**
-- **Linux** -- Recommended for production deployments. Tested on Ubuntu, Debian, and Fedora.
-- **MacOS** -- Fully supported for development. Works on both Intel and Apple Silicon.
-- **Windows** -- Supported for development. Use `sentinel.exe` instead of `sentinel` in all commands. Not recommended for production.
+### Supported platforms
+
+| Environment | Release package | Interfaces |
+| --- | --- | --- |
+| Linux x64 | `linux_amd64` | CLI, harness, browser dashboard, desktop launcher |
+| Linux ARM64 | `linux_arm64` | CLI, harness, browser dashboard, desktop launcher |
+| Windows Subsystem for Linux 2 (WSL2) x64 | `linux_amd64` | CLI, harness, browser dashboard |
+| macOS on Apple Silicon | `darwin_arm64` | CLI, harness, browser dashboard, desktop launcher |
+
+Native Windows support is retired across Sentinel, including the CLI, harness, and desktop launcher. On Windows x64, open a WSL2 Linux shell and follow the Linux x64 instructions. Open the dashboard in your browser. Intel Macs are outside the supported release matrix.
 
 **Not required for core orchestration:**
 - No Docker, no container runtime.
@@ -114,25 +120,22 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 
 ### 1. Get the Binary
 
-Download the pre-built binary for your platform, or build from source:
+Check the [release assets](https://github.com/ndx-au/sentinel/releases) for your platform. The published `v0.5.0` release contains Linux x64 archives. If an archive for your platform is unavailable, build from source. On WSL2 x64, use the Linux x64 archive or run the build inside WSL2.
+
+From a Sentinel source checkout, with the Go version specified in `go.mod`, a C compiler, Python 3, and Node.js with npm:
 
 ```bash
-# If building from source (requires Go 1.26.10+):
-go build -tags dev -o sentinel ./cmd/sentinel
-
-# Verify it works:
-./sentinel version
-# Output: sentinel version v0.1.1-dev
-# Release builds substitute the git tag. There is no build-date suffix.
+./build.sh
+alias sentinel="$PWD/sndev"
 ```
 
-On Windows, the binary is `sentinel.exe`. All subsequent examples use `sentinel` -- substitute `sentinel.exe` on Windows.
+The alias makes the development binary available as `sentinel` for the rest of the walkthrough in the same shell. With a downloaded archive, use its `sndev` binary for the walkthrough.
 
 ### 2. Initialize a New Project
 
 ```bash
 mkdir my-project && cd my-project && git init
-sentinel sre init
+sentinel -p "$PWD" sre init
 ```
 
 **What this does:** The `init` command runs at the repository root (current working directory). It creates two categories of files:

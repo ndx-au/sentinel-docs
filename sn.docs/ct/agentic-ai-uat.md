@@ -12,7 +12,7 @@ status: stable
 
 Hands-on acceptance trail for **M1 — Agentic AI completion**. Work through each section in order. Sample payloads are copy-paste ready.
 
-Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$SRE` or `/home/...`. PowerShell is an optional Windows appendix, not the required path.
+Run the commands in a Linux or Apple Silicon macOS shell. On Windows x64, use a WSL2 Linux shell and open the dashboard in your browser. [Supported platforms](/getting-started#supported-platforms)
 
 | Reference | Path |
 |-----------|------|
@@ -579,27 +579,6 @@ go test ./internal/scaffold -count=1 -run Preset
 **Tester:** _______________ **Date:** _______________ **Harness build:** _______________
 
 **Notes:**
-
----
-
-## Appendix — Windows (optional)
-
-PowerShell is optional. Do not treat a drive letter as required. Use a generic `$SRE` (for example `$HOME\sre\agentic-uat`). The binary is `sentinel.exe` or a local `sndev.exe` from the harness checkout. There is no root `start` command.
-
-```powershell
-$SRE = "$HOME\sre\agentic-uat"
-$HARNESS = "<path-to-sentinel-checkout>"
-
-New-Item -ItemType Directory -Force -Path $SRE | Out-Null
-Set-Location $SRE
-
-& "$HARNESS\sentinel.exe" sre init --minimal --with-bundle core --with-bundle examples
-
-& "$HARNESS\sentinel.exe" dashboard start -p $SRE -d
-& "$HARNESS\sentinel.exe" harness start -p $SRE -d
-```
-
-Dashboard: **http://127.0.0.1:9090**. Logs: `$HOME\.sentinel\`. Then follow the POSIX HTTP steps above.
 
 ---
 

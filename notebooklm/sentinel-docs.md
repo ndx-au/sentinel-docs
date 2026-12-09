@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-11-24T06:28:52Z"
+  at: "2026-12-09T00:37:46Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -654,10 +654,16 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 **Required:**
 - **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
-**Operating system support:**
-- **Linux** -- Recommended for production deployments. Tested on Ubuntu, Debian, and Fedora.
-- **MacOS** -- Fully supported for development. Works on both Intel and Apple Silicon.
-- **Windows** -- Supported for development. Use `sentinel.exe` instead of `sentinel` in all commands. Not recommended for production.
+#### Supported platforms
+
+| Environment | Release package | Interfaces |
+| --- | --- | --- |
+| Linux x64 | `linux_amd64` | CLI, harness, browser dashboard, desktop launcher |
+| Linux ARM64 | `linux_arm64` | CLI, harness, browser dashboard, desktop launcher |
+| Windows Subsystem for Linux 2 (WSL2) x64 | `linux_amd64` | CLI, harness, browser dashboard |
+| macOS on Apple Silicon | `darwin_arm64` | CLI, harness, browser dashboard, desktop launcher |
+
+Native Windows support is retired across Sentinel, including the CLI, harness, and desktop launcher. On Windows x64, open a WSL2 Linux shell and follow the Linux x64 instructions. Open the dashboard in your browser. Intel Macs are outside the supported release matrix.
 
 **Not required for core orchestration:**
 - No Docker, no container runtime.
@@ -675,25 +681,22 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 
 #### 1. Get the Binary
 
-Download the pre-built binary for your platform, or build from source:
+Check the [release assets](https://github.com/ndx-au/sentinel/releases) for your platform. The published `v0.5.0` release contains Linux x64 archives. If an archive for your platform is unavailable, build from source. On WSL2 x64, use the Linux x64 archive or run the build inside WSL2.
+
+From a Sentinel source checkout, with the Go version specified in `go.mod`, a C compiler, Python 3, and Node.js with npm:
 
 ```bash
-# If building from source (requires Go 1.26.10+):
-go build -tags dev -o sentinel ./cmd/sentinel
-
-# Verify it works:
-./sentinel version
-# Output: sentinel version v0.1.1-dev
-# Release builds substitute the git tag. There is no build-date suffix.
+./build.sh
+alias sentinel="$PWD/sndev"
 ```
 
-On Windows, the binary is `sentinel.exe`. All subsequent examples use `sentinel` -- substitute `sentinel.exe` on Windows.
+The alias makes the development binary available as `sentinel` for the rest of the walkthrough in the same shell. With a downloaded archive, use its `sndev` binary for the walkthrough.
 
 #### 2. Initialize a New Project
 
 ```bash
 mkdir my-project && cd my-project && git init
-sentinel sre init
+sentinel -p "$PWD" sre init
 ```
 
 **What this does:** The `init` command runs at the repository root (current working directory). It creates two categories of files:
@@ -6831,52 +6834,16 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 ### Installation
 
-#### Building from Source
+See [supported platforms](/getting-started#supported-platforms) for the package matrix. WSL2 x64 uses Linux x64 CLI archives. Native Windows support is retired across Sentinel.
 
-Sentinel is written in Go. You need Go 1.26.10 or later installed on your system.
-
-**Development build** (includes debug mode support):
-
-```bash
-git clone <repository-url>
-cd sentinel
-go build -tags dev -o sentinel ./cmd/sentinel
-```
-
-The `-tags dev` flag enables development features, including `api.debug_mode`. This mode permits operation without authentication tokens.
-
-Use this build for local development and tests.
-
-**Release build** (production, smaller binary, no debug mode):
-
-```bash
-go build -ldflags="-s -w" -o sentinel ./cmd/sentinel
-```
-
-The `-ldflags="-s -w"` flags strip the symbol table and debug information, producing a smaller binary. Release builds enforce that `api.debug_mode` cannot be set to `true` -- the harness will refuse to start if debug mode is enabled in the configuration.
-
-**On Windows:**
-
-```bash
-go build -tags dev -o sentinel.exe ./cmd/sentinel
-```
-
-After building, the binary is available as `./sentinel` (or `./sentinel.exe` on Windows). You can copy it anywhere on your system or add it to your PATH.
-
-**Make sure that the installation works:**
-
-```bash
-./sentinel version
-# Output: sentinel version v0.1.1-dev
-```
-
-#### Build Script
-
-The repository includes a convenience build script. `./build.sh` calls `scripts/build.py` and builds both binaries: `sndev` (dev tags) and `snprod` (stripped production). There is no `-r` flag.
+From the Sentinel checkout, build with the Go version in `go.mod`, a C compiler, Python 3, and Node.js with npm:
 
 ```bash
 ./build.sh
+./sndev -p /path/to/sre version
 ```
+
+Use `sndev` for local development and tests. It supports `api.debug_mode`. Use the stripped `snprod` build for registered production harnesses. Production builds require authentication and refuse to start with debug mode enabled. In the examples below, substitute the path to your chosen binary for `sentinel`.
 
 ---
 
@@ -19587,10 +19554,10 @@ Fixture CI does not require a running harness. To validate RAG against a real SR
 
 ```bash
 ./build.sh
-sentinel harness start -p /path/to/sre
+./sndev -p /path/to/sre harness start
 ```
 
-Windows-only alternative: `./build.ps1` then `.\sentinel.exe harness start -p /path/to/sre`.
+On Windows x64, run these commands inside WSL2. [Supported platforms](/getting-started#supported-platforms)
 
 Example local target (sibling of the harness repo): `$SRE` or `/home/$USER/sre/test` with kits `sn.roadmap-fixtures`, `sn.core-rag`, `sn.eg-rag-chat`. Run `sn-roadmap-fixtures:rag_guard_smoke` or inspect `/rag` overview evaluation panel.
 
@@ -20059,7 +20026,7 @@ Define access and the retention schedule through the same process.
 
 Hands-on acceptance trail for **M1 — Agentic AI completion**. Work through each section in order. Sample payloads are copy-paste ready.
 
-Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$SRE` or `/home/...`. PowerShell is an optional Windows appendix, not the required path.
+Run the commands in a Linux or Apple Silicon macOS shell. On Windows x64, use a WSL2 Linux shell and open the dashboard in your browser. [Supported platforms](/getting-started#supported-platforms)
 
 | Reference | Path |
 |-----------|------|
@@ -20626,27 +20593,6 @@ go test ./internal/scaffold -count=1 -run Preset
 **Tester:** _______________ **Date:** _______________ **Harness build:** _______________
 
 **Notes:**
-
----
-
-### Appendix — Windows (optional)
-
-PowerShell is optional. Do not treat a drive letter as required. Use a generic `$SRE` (for example `$HOME\sre\agentic-uat`). The binary is `sentinel.exe` or a local `sndev.exe` from the harness checkout. There is no root `start` command.
-
-```powershell
-$SRE = "$HOME\sre\agentic-uat"
-$HARNESS = "<path-to-sentinel-checkout>"
-
-New-Item -ItemType Directory -Force -Path $SRE | Out-Null
-Set-Location $SRE
-
-& "$HARNESS\sentinel.exe" sre init --minimal --with-bundle core --with-bundle examples
-
-& "$HARNESS\sentinel.exe" dashboard start -p $SRE -d
-& "$HARNESS\sentinel.exe" harness start -p $SRE -d
-```
-
-Dashboard: **http://127.0.0.1:9090**. Logs: `$HOME\.sentinel\`. Then follow the POSIX HTTP steps above.
 
 ---
 
