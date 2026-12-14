@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-11-24T06:28:52Z"
+  at: "2026-12-14T06:55:07Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -1580,6 +1580,18 @@ All available API routes at a glance. Routes marked with (public) bypass bearer 
 Additional prefixes (payloads and keyhole notes: [Harness HTTP route reference](/harness-http-routes)): `GET /hl/runtime`, `/fcms` and `/fcms/render`, `/ccms/*`, `/ai/*`, `/rag/*`, `/fs/pl`, `/fs/test`, `/cfg/ip-filters`, `/st/export`, `/st/import`, `/st/{id}/objects`, `POST /lib/{id}/validate`, `/docker/capability`, `/docker/templates`, `/cm/wp/*`.
 
 ---
+
+### Experimental Friction gateway
+
+This branch adds `POST /v1/friction/{action}` for a dedicated editor SRE. The endpoint is disabled by default, in debug mode and on the WordPress ingress. Keep it off outside qualification until the editor build and service pass review.
+
+Configure `api.friction` in the local `.sentinel/config.json` with an absolute `socket` path in a private operator-owned directory, an `instance` matching the editor and a `grants` object. Each grant maps the lowercase SHA-256 digest of an existing high-entropy API bearer token to a list of permitted actions. The digest identifies a principal and cannot authenticate a request. Use the usual bearer header over authenticated HTTPS. Keep raw tokens out of project files. Friction grants only narrow access to this endpoint. Ordinary gateway permissions still apply to other routes, so isolate the SRE.
+
+- Start with `inspect` and JSON containing the configured `instance`, `"document":"active"` and `"scene":"active"`. Use the returned epoch and revision with every continuation.
+- Grant `animate`, `undo`, `redo` and `save_copy` individually. Supply the observed epoch, revision and a unique operation ID. For an uncertain edit use `receipt` with the original epoch and ID before any retry. If the receipt is unavailable, stop and reconcile manually.
+- `preview` submits a frame. `status`, `artifact` and `cancel` take the job ID and require its original actor. A cancellation request can remain pending until the editor responds.
+
+The gateway negotiates version 1 before editor operations. Success returns the operation result directly. Check HTTP 200 responses for `ok: false` and `err`. Refresh after `FR.STALE`, check compatibility after `FR.UNSUPPORTED` and reconcile after `FR.UNKNOWN`.
 
 ### Base URL
 
