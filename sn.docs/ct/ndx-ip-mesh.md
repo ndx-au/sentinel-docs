@@ -16,7 +16,7 @@ The mesh stays disabled by default and requires explicit opt-in configuration.
 Each participating NDX Sentinel instance runs a pure-Go userspace IPv6 ULA WireGuard overlay inside `cmd/sentinel`.
 The overlay binds a dedicated HTTP/2 operations listener (`/ops/v1/*`) that stays separate from application ingress.
 No public TCP port exposes mesh operations.
-The binary compiles with `CGO_ENABLED=0` and requires zero kernel TUN permissions or root privileges.
+The binary compiles with `CGO_ENABLED=0` across Linux, OpenBSD, FreeBSD, and macOS and requires zero kernel TUN permissions or root privileges.
 
 ## Security invariants
 
@@ -80,6 +80,7 @@ Two operating modes exist:
 - `broker`: connects to an out-of-process `ndx-netd` daemon over `broker_socket` so the harness holds no private NDX-IP keys.
 
 The optional `ops_socket` opens a local `AF_UNIX` socket with mode `0600` for single-host CLI inspection without opening a TCP admin port.
+On Linux and OpenBSD, the broker enforces kernel `SO_PEERCRED` peer-UID verification; FreeBSD enforces `LOCAL_PEERCRED`.
 
 ## Operations API (`/ops/v1/*`)
 
@@ -130,5 +131,5 @@ When `--target` specifies a DNS name or `ndi:` device ID, the CLI opens the NDX-
 ## Current scope and limits
 
 In the current release, embedded mode uses Mode 0 signed bundles for static peer and grant distribution.
-Broker mode (`ndx-netd`) supports fixed-service read calls while outbound writes and inbound broker listeners remain planned upstream enhancements.
-Direct NDX-IP directory sync (`ndx-ipd`) and relay failover (`ndx-relay`) ship in `github.com/ndx-au/ndx-ip` and wire into NDX Sentinel in subsequent phases.
+Broker mode (`ndx-netd`) supports both C1 service reads and signed C2 `POST` writes (`OperationID` forwarded as `X-Ndx-Operation-Id`), while inbound broker listeners remain a future upstream enhancement.
+Direct NDX-IP directory sync (`ndx-ipd` with safe Raft WAL compaction and authenticated tip restarts) and relay failover (`ndx-relay` with rotated key admission) ship in `github.com/ndx-au/ndx-ip` and wire into NDX Sentinel in subsequent phases.
