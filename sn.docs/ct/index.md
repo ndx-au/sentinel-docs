@@ -87,6 +87,7 @@ For anyone deploying, configuring, securing, or monitoring Sentinel in productio
 |---|----------|------|---------------------|
 | 7 | [Configuration Guide](/configuration-guide) | 30 min | Two-layer configuration system, sentinel.yaml and .sentinel/config.json schemas, environment variables, deployment checklist |
 |  | [Security readiness](/security-readiness) | 20 min | Signed requests, approvals, FS Control, SQLCipher opt-in, occupy, dashboard loopback |
+|  | [NDX-IP mesh operations](/ndx-ip-mesh) | 15 min | Sovereign userspace WireGuard IPv6 ULA mesh, hybrid PQ TLS 1.3, `/ops/v1/*`, `exports.flows`, and `sentinel mesh` CLI |
 | 8 | [Edge Deployment Guide](/edge-deployment) | 15 min | Cloudflare + Caddy + Sentinel architecture, Full (Strict) SSL, Caddyfile reverse proxy, production deployment checklist |
 
 ### CLI Users

@@ -27,6 +27,7 @@ okf_version: "0.2"
 * [NDX Trust — SOC2 Type II preparation](../sn.docs/ct/ndx-trust-soc2.md) - Preparation for a SOC2 Type II observation period for hosted NDX systems.
 * [Agent Skills Library](../sn.docs/ct/agent-skills.md) - Choose and install an agent skill to deploy Sentinel, release a kit, diagnose a flow execution, restore kit SQLite data, or author a new skill.
 * [CCMS XML views and XSLT themes](../sn.docs/ct/ccms-xml-themes.md) - Versioned presentation XML and kit-local XSLT themes for Sentinel collection CMS.
+* [NDX-IP mesh operations](../sn.docs/ct/ndx-ip-mesh.md) - Configure and run the sovereign post-quantum NDX-IP mesh operations plane in NDX Sentinel.
 * [Security readiness and shared responsibility](../sn.docs/ct/security-readiness.md) - Sentinel product security boundaries, responsibilities for deployment, and limits of assurance.
 * [Offline SQLCipher migration](../sn.docs/ct/sqlcipher-offline-migration.md) - Convert verified copies of legacy plaintext state or dashboard databases without weakening encrypted startup.
 * [SQLCipher rollout checklist](../sn.docs/ct/sqlcipher-rollout-checklist.md) - Operator approvals and verification required before installing an encrypted database copy.
