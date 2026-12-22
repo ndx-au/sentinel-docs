@@ -1,18 +1,27 @@
 ---
 title: "Agentic AI — UAT trail"
-description: "Acceptance procedures for Agentic AI completion, with example payloads and expected results."
+description: "Built-in AI is on hold. This page records an earlier acceptance trail."
 type: Playbook
 tags: [ai, uat]
-status: stable
+status: draft
 ---
 
 <!-- ndx-ste-mode: description -->
 
 # Agentic AI — UAT trail
 
-Hands-on acceptance trail for **M1 — Agentic AI completion**. Work through each section in order. Sample payloads are copy-paste ready.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$SRE` or `/home/...`. PowerShell is an optional Windows appendix, not the required path.
+Do not run this trail for a new project.
+The steps below record an earlier acceptance path.
+Sample payloads remain in the sections.
+
+Primary commands in the record are POSIX (`sentinel` or the local `sndev` build).
+Paths in the record use `$SRE`.
+PowerShell is an optional Windows appendix.
 
 | Reference | Path |
 |-----------|------|
@@ -21,7 +30,8 @@ Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$
 | Provider extension | [AI provider extension](/ai-provider-extension) |
 | UAT SRE (no git) | `$SRE` (example: `/home/$USER/sre/agentic-uat`) |
 
-**Time:** ~60–90 minutes with a live API key. **Without a key:** you can still complete sections marked *(no key)*.
+The earlier trail takes about 60 to 90 minutes with a live API key.
+Sections marked *(no key)* do not need a key.
 
 ---
 

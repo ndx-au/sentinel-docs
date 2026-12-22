@@ -49,13 +49,18 @@ For anyone writing Lua flows, building kits, or designing workflow automations:
 | # | Document | Time | What You Will Learn |
 |---|----------|------|---------------------|
 | 2 | [Lua API Reference](/lua-api) | 30 min | Complete API reference for Lua flows -- context object, HTTP client, WebSocket bus, database access, cryptography, JSON, time utilities, CMS content access, built-in modules and connectors |
-|  | [Agentic AI operator guide](/agentic-ai-operator) | 20 min | Vault + API Library + Agents validate/release + `sn.ai.chat` flow smoke + traces. Canary/rollback semantics |
-|  | [Agentic AI UAT trail](/agentic-ai-uat) | 60 min | Hands-on acceptance checklist with sample data. Sandbox SRE at `../SRE/agentic-uat` |
-|  | [RAG retrieval evaluation](/rag-evaluation) | 10 min | Fixture CI gate (`go test ./internal/rag`), dashboard eval summary, tool-loop error golden fixtures |
-|  | [AI provider extension](/ai-provider-extension) | 15 min | Add Go runtime adapters, defer table, `adapter_status` dashboard fields, validation probes |
 | 3 | [Kit Development Guide](/kit-development) | 45 min | Creating kits with flows, forms, pages, and UIs. Kit.yaml manifest. Databases and assets. Skill twins for AI context |
 | 4 | [Workflows and Patterns](/workflows-and-patterns) | 30 min | Common workflow patterns, webhook handling, event cascades, error handling strategies, testing approaches |
 | 5 | [Triple-Access Pattern](/triple-access-pattern) | 45 min | Building services accessible through CLI, REST API, and Lua simultaneously. Architecture layering. Agent optimization |
+
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in the repository.
+Do not use them for new flows.
+The held operator guide is the [Agentic AI operator guide](/agentic-ai-operator).
+The held acceptance trail is the [Agentic AI UAT trail](/agentic-ai-uat).
+The held retrieval page is [RAG retrieval evaluation](/rag-evaluation).
+The held adapter page is [AI provider extension](/ai-provider-extension).
 
 ### API Integrators
 
@@ -252,7 +257,7 @@ Sentinel follows a **1:1 deployment model**. One harness instance runs one SRE p
 - The **Dashboard** is a separate process that proxies requests to the harness. It provides a web UI for managing flows, viewing executions, browsing kits, and editing files. It binds **loopback only** on port 9090 by default (`127.0.0.1:9090`).
 - The **Harness** is the core engine on port 8080 by default. It hosts the REST API, executes Lua flows in a sandboxed VM, manages triggers, and handles all state. The API listen address is all interfaces (`:8080`); firewall unused exposure.
 - The **SRE directory** is a folder on disk. The harness reads it, discovers kits and flows automatically, and watches for changes when hot-reload is enabled.
-- **No external dependencies for core orchestration.** The harness embeds SQLite for state and bbolt for caching. It also embeds an encrypted vault and a Lua VM. Optional stacks (WordPress, Graphile ccms, managed RAG) need Docker.
+- **No external dependencies for core orchestration.** The harness embeds SQLite for state and bbolt for caching. It also embeds an encrypted vault and a Lua VM. Optional stacks (WordPress and Graphile ccms) need Docker. Managed RAG is on hold.
 
 ---
 

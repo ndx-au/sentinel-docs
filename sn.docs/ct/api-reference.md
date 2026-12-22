@@ -163,6 +163,11 @@ All available API routes at a glance. Routes marked with (public) bypass bearer 
 
 Additional prefixes (payloads and keyhole notes: [Harness HTTP route reference](/harness-http-routes)): `GET /hl/runtime`, `/fcms` and `/fcms/render`, `/ccms/*`, `/ai/*`, `/rag/*`, `/fs/pl`, `/fs/test`, `/cfg/ip-filters`, `/st/export`, `/st/import`, `/st/{id}/objects`, `POST /lib/{id}/validate`, `/docker/capability`, `/docker/templates`, `/cm/wp/*`.
 
+Built-in AI is on hold.
+Do not use `/ai/*` or `/rag/*` for new flows.
+Marketplace kit install is not part of the current release.
+The `/mk/*` routes remain in the binary.
+
 ---
 
 ## Base URL

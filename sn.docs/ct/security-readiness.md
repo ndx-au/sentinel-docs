@@ -12,6 +12,8 @@ status: draft
 
 Sentinel and NDX develop evidence for future ISO/IEC 27001 and SOC 2 assurance.
 This guide does not claim ISO/IEC 27001 certification or SOC 2 attestation for Sentinel or NDX.
+Security programme v0.1 is not complete.
+This guide is not the release bar.
 Product tests contribute evidence.
 Assurance also needs controls across the organisation and an independent assessment.
 

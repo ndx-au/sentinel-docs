@@ -80,5 +80,20 @@ The approved glossary and project overlay remain outside this change.
 | export | verb | Write stored records to a transferable file | render (for this meaning) | sentinel-docs | Data export differs from video production |
 | specification | noun | Technical contract for behavior, interfaces, or file structures | plan (for this contract) | sentinel-docs | The house plan row describes an implementation plan |
 | proxy | noun | Component that forwards requests to another service | Caddy (for every proxy) | sentinel-docs | The dashboard and signing proxy also forward requests |
+| built-in AI | noun | Harness LLM, memory, and retrieval code that stays in the repository and is not released | agentic AI, RAG product | product | One name for `sn.ai`, `sn.memory`, and `sn.rag` |
+| hold | noun | Decision that code remains and the product will not release it | defer, park | product | No house row for this product decision |
+| release | verb | Include a capability in the product that operators use | ship | product | This pass means product release. The house row bans "ship" as a synonym of deploy |
 
 Owner: Librarian <librarian@ndx.au>
+
+## 2026-12-03 factual pass
+
+This pass marks built-in AI on hold.
+It removes those guides from the learning path.
+It records that editor and public ccms handlers resolve the live Graphile schema.
+It records that marketplace kit install is not part of the current release.
+It records that security programme v0.1 is not the release bar.
+Dashboard pages for P06 stay unchanged.
+The linter does not exit 0.
+New prose in this pass does not use a banned modal.
+`NOUNSTACK` and `GLOSSARY` hits remain on older prose, frontmatter, and technical names.

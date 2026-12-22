@@ -1,18 +1,24 @@
 ---
 title: "Agentic AI — operator guide"
-description: "How to configure the API Library, vault, release controls, flows, and dashboard traces for LLM workflows."
+description: "Built-in AI is on hold. This page records operator steps that remain in the repository."
 type: Playbook
 tags: [ai]
-status: stable
+status: draft
 ---
 
 <!-- ndx-ste-mode: description -->
 
 # Agentic AI — operator guide
 
-This guide explains how to enable LLM flows in an SRE. The operator path is **API Library + Vault → Agents validate → release controls → flow (`sn.ai.chat`) → trace in dashboard**.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md). Lua API details: [Lua API](/lua-api) (AI / Memory / RAG sections).
+The sections below record code that remains.
+They are not the path for a new flow.
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The Lua record is [Lua API](/lua-api).
 
 Harness regression: `go test ./internal/api -run TestAgenticAIOperatorPath` exercises this chain with a mock provider (no live API key required).
 

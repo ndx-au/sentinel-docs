@@ -191,7 +191,7 @@ Notes:
 
 - The storage point ID is visible on the dashboard Storage page.
 - The bound point is marked with a small `WP` badge.
-- Reserve that point for WordPress media. Use other points for backups and RAG selectors.
+- Reserve that point for WordPress media. Use other points for backups. RAG selectors are on hold.
 - Object storage is the intended home for media/binary publication. `_data/wp-central/*` is only for the managed WordPress runtime state.
 
 ## 9. Verify the REST API Path
@@ -481,7 +481,7 @@ For horizontal scaling, Traefik can round-robin across multiple wp-central insta
 |---------|--------|----------|
 | Minimum | 1 GB | Single low-traffic site. Tune MariaDB buffer pool down to 128 MB |
 | Comfortable | 2 GB | Production single site with headroom for traffic spikes and flow executions |
-| With active kits | 4 GB | AI flows, RAG connectors, HTTP integrations that buffer large responses |
+| With active kits | 4 GB | HTTP integrations that buffer large responses. Built-in AI is on hold. |
 
 ### Tuning Notes
 

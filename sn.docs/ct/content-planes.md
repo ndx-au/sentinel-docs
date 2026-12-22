@@ -174,6 +174,10 @@ sentinel ccms install-refkit -p ./sre   # sn.ccms-pages-posts
 | GET | `/ccms/{ns}/{name}/collections/{collection}` | anonymous if published | Public list HTML |
 | GET | `/ccms/{ns}/{name}/collections/{collection}/{key}` | anonymous if published | Public detail HTML |
 
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
+
 ### Dashboard
 
 **Collections** (sidebar → `/collections`) replaces Headgres-studio. It provides plane descriptions, data plane status, migration lists, and a catalog of public forms. Catalog links currently open harness editors at the attached origin; a signed dashboard BFF edit path is planned for production-auth browsers.

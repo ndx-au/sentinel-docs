@@ -30,6 +30,10 @@ Every Sentinel project is ultimately a collection of kits. Even a project with a
 
 Starter content is opt-in. `sentinel sre init` installs no kits by default. Pass `--starter-kits` or `--with-bundle core` to pull kits from [ndx-au/sre-init](https://github.com/ndx-au/sre-init). The core bundle includes kits such as `sn.core-agent`. Example bundles add `sn.eg-support`, `sn.eg-itops`, and `sn.eg-rag-chat`.
 
+The kits `sn.core-agent`, `sn.eg-support`, and `sn.eg-rag-chat` call built-in AI.
+Built-in AI is on hold.
+Do not use those kits for new flows.
+
 ---
 
 ## Kit Discovery

@@ -60,7 +60,7 @@ When that is true, Sentinel can:
 - Start and stop stacks.
 - Read stack logs.
 - Generate and boot local PostgreSQL instances from the Databases page.
-- Provision the managed single-instance RAG database automatically from the RAG page.
+- The RAG page can provision a database. Built-in AI is on hold.
 
 ## When Docker Features Are Disabled
 
@@ -80,13 +80,14 @@ When Docker is unavailable:
 - The Databases page disables `Generate PostgreSQL Instance`.
 - The RAG page disables `Enable Managed RAG`.
 - Manual `Add Connection` still works.
-- RAG can still use an externally managed PostgreSQL database.
+- External PostgreSQL for RAG is on hold with built-in AI.
 
 ## Managed RAG Database
 
-Sentinel now treats RAG as a single harness-level subsystem.
-
-If Docker is available, the recommended operator path is:
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+Do not use this path for new flows.
+The steps below record code that remains.
 
 1. Open the RAG page.
 2. Click `Enable Managed RAG`.

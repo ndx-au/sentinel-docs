@@ -769,6 +769,10 @@ sn.diag          false     sn.diag/
 
 ### kit install
 
+Marketplace kit install is not part of the current release.
+The command remains in the binary.
+A release tag waits on license proof.
+
 Install a kit from the Sentinel Kit Marketplace (SKM). Requires prior authentication through `sentinel login`.
 
 ```bash
@@ -1299,6 +1303,10 @@ Validate the structure and configuration of an SRE project. The audit command ch
 ---
 
 ## Marketplace Authentication Commands
+
+Marketplace kit install is not part of the current release.
+The commands remain in the binary.
+A release tag waits on license proof.
 
 The Sentinel Kit Marketplace (SKM) is a repository of published kits. These commands manage your authentication and licensing for marketplace access.
 

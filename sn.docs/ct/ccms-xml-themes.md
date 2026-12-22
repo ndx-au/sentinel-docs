@@ -62,10 +62,14 @@ Anonymous browse uses only:
 
 - `GET /ccms/{ns}/{name}/collections/{collection}`
 - `GET /ccms/{ns}/{name}/collections/{collection}/{key}`
+- Compound public rows use `k.{part}` query parameters on the collection path.
 
 Requirements: `collections/*.yaml` with `publication.public: true`, kit enabled,
 `data_plane.enabled: true`, and `data_plane.public_graphile_url` configured.
 Editor, status, and forms catalog routes stay authenticated.
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
 
 ## Protected editors
 

@@ -12,6 +12,10 @@ status: stable
 
 Sentinel is proprietary software of **NDX Pty Ltd** (GitHub org [`ndx-au`](https://github.com/ndx-au), public sites on **ndx.au**). Every production harness must **register** and **occupy a live slot** while it is online. There is no business grace: if occupy fails past the lease TTL (~180s), **flows do not start**.
 
+Marketplace kit install is not part of the current release.
+A release tag waits on license proof.
+The commands below remain in the binary.
+
 ## Editions
 
 | Edition | Name | Eligibility | Slots |

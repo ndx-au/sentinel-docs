@@ -119,6 +119,12 @@ Postgres collections through Graphile (default host port **1880**). Independent 
 | GET | `/ccms/{ns}/{name}/forms/{form}` | Editor form (HTML) or JSON (`?fmt=json`) |
 | POST | `/ccms/{ns}/{name}/forms/{form}` | Submit through Graphile (fail closed if Graphile down) |
 | GET | `/ccms/{ns}/{name}/forms/{form}/list` | Minimal list/browse surface |
+| GET | `/ccms/{ns}/{name}/collections/{collection}` | Public list HTML when the collection is published |
+| GET | `/ccms/{ns}/{name}/collections/{collection}/{key}` | Public detail HTML when the collection is published |
+
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
 
 CLI: `sentinel ccms migrate|validate|status|install-refkit`.
 
@@ -140,7 +146,7 @@ The dashboard page `GET /mcp` and BFF handler `GET /api/dashboard/mcp` (not a pa
 | `/wh/*` | Global webhooks |
 | `/docker/*` | Compose stacks |
 | `/lib/*` | API library vendors |
-| `/ai/*`, `/rag/*` | AI/RAG endpoints |
+| `/ai/*`, `/rag/*` | Built-in AI endpoints. Built-in AI is on hold. |
 | `/bk/*` | Backups |
 | `/src/*` | Source file API |
 | `/schema/*` | Schema helpers |

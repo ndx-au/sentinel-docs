@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-22T19:47:37Z"
+  at: "2026-12-22T21:19:39Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -252,13 +252,18 @@ For anyone writing Lua flows, building kits, or designing workflow automations:
 | # | Document | Time | What You Will Learn |
 |---|----------|------|---------------------|
 | 2 | [Lua API Reference](/lua-api) | 30 min | Complete API reference for Lua flows -- context object, HTTP client, WebSocket bus, database access, cryptography, JSON, time utilities, CMS content access, built-in modules and connectors |
-|  | [Agentic AI operator guide](/agentic-ai-operator) | 20 min | Vault + API Library + Agents validate/release + `sn.ai.chat` flow smoke + traces. Canary/rollback semantics |
-|  | [Agentic AI UAT trail](/agentic-ai-uat) | 60 min | Hands-on acceptance checklist with sample data. Sandbox SRE at `../SRE/agentic-uat` |
-|  | [RAG retrieval evaluation](/rag-evaluation) | 10 min | Fixture CI gate (`go test ./internal/rag`), dashboard eval summary, tool-loop error golden fixtures |
-|  | [AI provider extension](/ai-provider-extension) | 15 min | Add Go runtime adapters, defer table, `adapter_status` dashboard fields, validation probes |
 | 3 | [Kit Development Guide](/kit-development) | 45 min | Creating kits with flows, forms, pages, and UIs. Kit.yaml manifest. Databases and assets. Skill twins for AI context |
 | 4 | [Workflows and Patterns](/workflows-and-patterns) | 30 min | Common workflow patterns, webhook handling, event cascades, error handling strategies, testing approaches |
 | 5 | [Triple-Access Pattern](/triple-access-pattern) | 45 min | Building services accessible through CLI, REST API, and Lua simultaneously. Architecture layering. Agent optimization |
+
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in the repository.
+Do not use them for new flows.
+The held operator guide is the [Agentic AI operator guide](/agentic-ai-operator).
+The held acceptance trail is the [Agentic AI UAT trail](/agentic-ai-uat).
+The held retrieval page is [RAG retrieval evaluation](/rag-evaluation).
+The held adapter page is [AI provider extension](/ai-provider-extension).
 
 ### API Integrators
 
@@ -455,7 +460,7 @@ Sentinel follows a **1:1 deployment model**. One harness instance runs one SRE p
 - The **Dashboard** is a separate process that proxies requests to the harness. It provides a web UI for managing flows, viewing executions, browsing kits, and editing files. It binds **loopback only** on port 9090 by default (`127.0.0.1:9090`).
 - The **Harness** is the core engine on port 8080 by default. It hosts the REST API, executes Lua flows in a sandboxed VM, manages triggers, and handles all state. The API listen address is all interfaces (`:8080`); firewall unused exposure.
 - The **SRE directory** is a folder on disk. The harness reads it, discovers kits and flows automatically, and watches for changes when hot-reload is enabled.
-- **No external dependencies for core orchestration.** The harness embeds SQLite for state and bbolt for caching. It also embeds an encrypted vault and a Lua VM. Optional stacks (WordPress, Graphile ccms, managed RAG) need Docker.
+- **No external dependencies for core orchestration.** The harness embeds SQLite for state and bbolt for caching. It also embeds an encrypted vault and a Lua VM. Optional stacks (WordPress and Graphile ccms) need Docker. Managed RAG is on hold.
 
 ---
 
@@ -672,7 +677,7 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 - No message broker (triggers are built in).
 - No language runtime (Lua VM is embedded in the binary).
 
-Docker is required for optional managed stacks (WordPress `--wp-central`, ccms Graphile, managed RAG).
+Docker is required for optional managed stacks (WordPress `--wp-central` and ccms Graphile). Managed RAG is on hold.
 
 ---
 
@@ -794,21 +799,11 @@ The dashboard is optional. Everything it does can also be done through the REST 
 Recent operator pages beyond flows include:
 - `/storage` for S3-compatible storage points.
 - `/backups` for scheduled PostgreSQL and folder backups.
-- `/rag` for the retrieval control plane.
 
-When Docker is available on the attached harness, the RAG page also offers `Enable Managed RAG`, which provisions and initializes the single harness-level RAG PostgreSQL stack automatically.
-
-The RAG page now exposes the full operator path for retrieval setup:
-- Select the PostgreSQL connection for the RAG store.
-- Select an explicit embedding provider from configured AI providers that support embeddings.
-- Choose the embedding model, task type, dimensions, and batch size.
-- Configure watch folders for text and multimodal ingestion.
-
-For multimodal retrieval, operators typically:
-1. Configure a provider such as Gemini on the `/agents` page with a valid API key or secret.
-2. Make sure that the provider shows embedding capability and a configured secret.
-3. Select that provider in `/rag` as the `Embedding Provider`.
-4. Choose the embedding model and initialize or backfill the corpus.
+Built-in AI is on hold.
+The `/rag` page and the `/agents` page remain in the dashboard.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+Do not use them for new flows.
 
 #### 5. Create a Kit and Your First Flow
 
@@ -1585,6 +1580,11 @@ All available API routes at a glance. Routes marked with (public) bypass bearer 
 | `POST` | `/mk/auth/logout` | Marketplace logout |
 
 Additional prefixes (payloads and keyhole notes: [Harness HTTP route reference](/harness-http-routes)): `GET /hl/runtime`, `/fcms` and `/fcms/render`, `/ccms/*`, `/ai/*`, `/rag/*`, `/fs/pl`, `/fs/test`, `/cfg/ip-filters`, `/st/export`, `/st/import`, `/st/{id}/objects`, `POST /lib/{id}/validate`, `/docker/capability`, `/docker/templates`, `/cm/wp/*`.
+
+Built-in AI is on hold.
+Do not use `/ai/*` or `/rag/*` for new flows.
+Marketplace kit install is not part of the current release.
+The `/mk/*` routes remain in the binary.
 
 ---
 
@@ -4366,9 +4366,6 @@ Every flow has access to:
 | `sn.ws` | WebSocket client with persistent connections and message bus |
 | `sn.db` | Kit-scoped SQLite database |
 | `sn.backup` | Read-only backup subsystem observation |
-| [`sn.ai`](#ai-snai) | AI chat, completion, embedding, and token accounting |
-| [`sn.memory`](#memory-snmemory) | Episodic memory management |
-| [`sn.rag`](#rag-snrag) | Retrieval-augmented document ingestion and search |
 | `sn.json` | JSON encoding and decoding |
 | `sn.crypto` | Cryptographic functions (HMAC, SHA256, random bytes) |
 | `sn.time` | Time utilities |
@@ -4394,11 +4391,11 @@ If you need file operations, use the built-in file connector (`sn.cn.sn.file.exe
 
 Long-running operational work such as scheduled backups remains harness-owned. Lua flows can observe backup state and react to backup lifecycle events, but they do not become the scheduler or worker for those jobs.
 
-The AI-facing namespaces are feature-gated from the Agents dashboard release controls. When a subsystem is off, outside the canary cohort, or under rollback, calls return explicit errors such as `"sn.ai is disabled"`, `"sn.memory is disabled"`, or `"sn.rag is disabled"`.
-
-Canary rollout hashes `ctx.execution_id` (fallback: `ctx.flow_name`) consistently. A `canary_percent` of 25 enables roughly 25% of executions. `rollback_active` disables all three subsystems regardless of the cohort.
-
-Before an AI call, examine `sn.ai.enabled` or handle the disabled error in `pcall`. The harness refreshes this value for each execution after `ctx` exists.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
+The reference sections [AI](#ai-snai), [Memory](#memory-snmemory), and [RAG](#rag-snrag) record the code that remains.
 
 ---
 
@@ -5754,6 +5751,12 @@ return {ok = false, error = "All retries exhausted"}
 
 ### AI (sn.ai)
 
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
+This section records the code that remains.
+
 Harness-provided LLM API. Providers are configured by operators through the dashboard (API Library + Vault). Flows call `sn.ai` and do not make raw provider HTTP requests.
 
 `sn.ai.enabled` is a boolean reflecting release controls. When AI is disabled, every function returns `nil` and an error string `"sn.ai is disabled"`.
@@ -5947,13 +5950,20 @@ function main(params)
 end
 ```
 
-Operator setup: enable `sn.ai` on the Agents dashboard, register an AI-capable API Library vendor, and store the API key in Vault. Step-by-step smoke: [Agentic AI operator guide](/agentic-ai-operator). Architecture: [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+Those operator steps are on hold.
+The held guide is the [Agentic AI operator guide](/agentic-ai-operator).
+Architecture: [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
 
 ---
 
 ### Memory (sn.memory)
 
-Episodic conversational memory backed by harness SQLite storage. Enable from the Agents dashboard (Memory tab). Isolated by `agent_id` and `session_id`.
+This namespace is part of built-in AI.
+Built-in AI is on hold.
+Do not use `sn.memory` for new flows.
+This section records the code that remains.
+
+Episodic conversational memory backed by harness SQLite storage. The Agents dashboard Memory tab can enable it. Isolation uses `agent_id` and `session_id`.
 
 `sn.memory.enabled` reflects release and configuration. When disabled, functions return `nil, "sn.memory is disabled"`.
 
@@ -5998,7 +6008,12 @@ Kit wrappers (for example `sn.md.agent_memory` in `sn.core-agent`) add validatio
 
 ### RAG (sn.rag)
 
-Document ingestion and retrieval backed by PostgreSQL (with pgvector when configured). Initialize and enable RAG from the dashboard RAG page before calling these functions.
+This namespace is part of built-in AI.
+Built-in AI is on hold.
+Do not use `sn.rag` for new flows.
+This section records the code that remains.
+
+Document ingestion and retrieval backed by PostgreSQL (with pgvector when configured). The dashboard RAG page can initialize the store.
 
 `sn.rag.enabled` reflects release and configuration. When disabled, functions return `nil, "sn.rag is disabled"` (or `false, err` for `delete`).
 
@@ -7569,6 +7584,10 @@ sn.diag          false     sn.diag/
 
 #### kit install
 
+Marketplace kit install is not part of the current release.
+The command remains in the binary.
+A release tag waits on license proof.
+
 Install a kit from the Sentinel Kit Marketplace (SKM). Requires prior authentication through `sentinel login`.
 
 ```bash
@@ -8099,6 +8118,10 @@ Validate the structure and configuration of an SRE project. The audit command ch
 ---
 
 ### Marketplace Authentication Commands
+
+Marketplace kit install is not part of the current release.
+The commands remain in the binary.
+A release tag waits on license proof.
 
 The Sentinel Kit Marketplace (SKM) is a repository of published kits. These commands manage your authentication and licensing for marketplace access.
 
@@ -9398,6 +9421,10 @@ The harness stores operational logs in a SQLite database. Over time, this databa
 
 ### Marketplace Configuration
 
+Marketplace kit install is not part of the current release.
+The commands remain in the binary.
+A release tag waits on license proof.
+
 The Sentinel Kit Marketplace (SKM) is the distribution platform for published kits. Configuration is stored in `.sentinel/config.json` under the `marketplace` key.
 
 **Initial setup:**
@@ -9742,6 +9769,10 @@ The kit philosophy is built on three principles:
 Every Sentinel project is ultimately a collection of kits. Even a project with a single automation flow has that flow inside a kit. The harness discovers kits automatically at startup by scanning the project root for directories that match the naming pattern and contain a `kit.yaml` manifest.
 
 Starter content is opt-in. `sentinel sre init` installs no kits by default. Pass `--starter-kits` or `--with-bundle core` to pull kits from [ndx-au/sre-init](https://github.com/ndx-au/sre-init). The core bundle includes kits such as `sn.core-agent`. Example bundles add `sn.eg-support`, `sn.eg-itops`, and `sn.eg-rag-chat`.
+
+The kits `sn.core-agent`, `sn.eg-support`, and `sn.eg-rag-chat` call built-in AI.
+Built-in AI is on hold.
+Do not use those kits for new flows.
 
 ---
 
@@ -16551,6 +16582,10 @@ Understanding the architecture helps with troubleshooting and customization:
 
 Sentinel is proprietary software of **NDX Pty Ltd** (GitHub org [`ndx-au`](https://github.com/ndx-au), public sites on **ndx.au**). Every production harness must **register** and **occupy a live slot** while it is online. There is no business grace: if occupy fails past the lease TTL (~180s), **flows do not start**.
 
+Marketplace kit install is not part of the current release.
+A release tag waits on license proof.
+The commands below remain in the binary.
+
 ### Editions
 
 | Edition | Name | Eligibility | Slots |
@@ -16702,7 +16737,7 @@ When that is true, Sentinel can:
 - Start and stop stacks.
 - Read stack logs.
 - Generate and boot local PostgreSQL instances from the Databases page.
-- Provision the managed single-instance RAG database automatically from the RAG page.
+- The RAG page can provision a database. Built-in AI is on hold.
 
 ### When Docker Features Are Disabled
 
@@ -16722,13 +16757,14 @@ When Docker is unavailable:
 - The Databases page disables `Generate PostgreSQL Instance`.
 - The RAG page disables `Enable Managed RAG`.
 - Manual `Add Connection` still works.
-- RAG can still use an externally managed PostgreSQL database.
+- External PostgreSQL for RAG is on hold with built-in AI.
 
 ### Managed RAG Database
 
-Sentinel now treats RAG as a single harness-level subsystem.
-
-If Docker is available, the recommended operator path is:
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+Do not use this path for new flows.
+The steps below record code that remains.
 
 1. Open the RAG page.
 2. Click `Enable Managed RAG`.
@@ -17117,7 +17153,7 @@ Notes:
 
 - The storage point ID is visible on the dashboard Storage page.
 - The bound point is marked with a small `WP` badge.
-- Reserve that point for WordPress media. Use other points for backups and RAG selectors.
+- Reserve that point for WordPress media. Use other points for backups. RAG selectors are on hold.
 - Object storage is the intended home for media/binary publication. `_data/wp-central/*` is only for the managed WordPress runtime state.
 
 ### 9. Verify the REST API Path
@@ -17407,7 +17443,7 @@ For horizontal scaling, Traefik can round-robin across multiple wp-central insta
 |---------|--------|----------|
 | Minimum | 1 GB | Single low-traffic site. Tune MariaDB buffer pool down to 128 MB |
 | Comfortable | 2 GB | Production single site with headroom for traffic spikes and flow executions |
-| With active kits | 4 GB | AI flows, RAG connectors, HTTP integrations that buffer large responses |
+| With active kits | 4 GB | HTTP integrations that buffer large responses. Built-in AI is on hold. |
 
 #### Tuning Notes
 
@@ -17585,6 +17621,12 @@ Postgres collections through Graphile (default host port **1880**). Independent 
 | GET | `/ccms/{ns}/{name}/forms/{form}` | Editor form (HTML) or JSON (`?fmt=json`) |
 | POST | `/ccms/{ns}/{name}/forms/{form}` | Submit through Graphile (fail closed if Graphile down) |
 | GET | `/ccms/{ns}/{name}/forms/{form}/list` | Minimal list/browse surface |
+| GET | `/ccms/{ns}/{name}/collections/{collection}` | Public list HTML when the collection is published |
+| GET | `/ccms/{ns}/{name}/collections/{collection}/{key}` | Public detail HTML when the collection is published |
+
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
 
 CLI: `sentinel ccms migrate|validate|status|install-refkit`.
 
@@ -17606,7 +17648,7 @@ The dashboard page `GET /mcp` and BFF handler `GET /api/dashboard/mcp` (not a pa
 | `/wh/*` | Global webhooks |
 | `/docker/*` | Compose stacks |
 | `/lib/*` | API library vendors |
-| `/ai/*`, `/rag/*` | AI/RAG endpoints |
+| `/ai/*`, `/rag/*` | Built-in AI endpoints. Built-in AI is on hold. |
 | `/bk/*` | Backups |
 | `/src/*` | Source file API |
 | `/schema/*` | Schema helpers |
@@ -17696,9 +17738,9 @@ The repository root can also contain **`storage-points.local.json`** (gitignored
 |------|-----------------|------------|---------|------------|-----------------|
 | **config.json** | JSON | `sentinel sre init`, first harness start | `api.port`, tokens, TLS, `log`, `logging.rotation`, marketplace, smtp, ip_filters, mcp, `data_dir`, websocket | Harness, dashboard (read/write some keys) | Back up manually. No auto-rebuild. Wrong edit can block startup. |
 | **auth.json** | JSON | `sentinel login` | Project-scoped marketplace tokens | `sentinel login` / `logout` / `register` | Gitignored. Not `~/.sentinel/auth.json`. |
-| **state.db** | SQLite + WAL. Optional **SQLCipher** | `init`, harness start | Executions, logs index, triggers metadata, backup plans/runs, RAG tables (`sentinel_rag_*`), storage point registry rows, and other state | Core harness, backup manager, RAG | `/bk` file backup. `encrypt_db` needs passphrase. **Do not Litestream** (sn2 policy). |
+| **state.db** | SQLite + WAL. Optional **SQLCipher** | `init`, harness start | Executions, logs index, triggers metadata, backup plans/runs, storage rows, and other state. RAG tables (`sentinel_rag_*`) remain. Built-in AI is on hold. | Core harness, backup manager, RAG | `/bk` file backup. `encrypt_db` needs passphrase. **Do not Litestream** (sn2 policy). |
 | **vault.db** | SQLite + WAL. **AES-256-GCM values** | `init` (if passphrase), first secret write | Encrypted secrets, including flow secrets and Postgres URLs | Vault API `/sc`, `ctx.secret`, pgmanager | File backup. Wrong passphrase = empty DB appearance. Not SQLCipher file encryption. |
-| **cms.db** | **bbolt** | `init`, harness start (`OpenContentCache`) | Parsed markdown cache for kits’ `md/` / CMS API — **not** a full CMS product | `internal/cms` builder, watcher, `/cm` handlers, forms/pages using CMS vars | Safe to delete → cold rebuild from `md/` on next start. Misnamed. **proposed: `md-cache.db`**. |
+| **cms.db** | **bbolt** | `init`, harness start (`OpenContentCache`) | Derived fcms content and render cache. The filename `cms.db` is historical. | `internal/cms` builder, watcher, `/fcms` handlers | Safe to delete. The next start rebuilds the cache from kit `ct/` Markdown. |
 | **harness-{port}.pid** | text | `sentinel harness start --daemon` | CLI/service discovery (`sentinel ps`, stop) | Process management only | Regenerated. Safe to remove if process dead. |
 | **marketplace-instance.json** | JSON | First occupy / marketplace use | Stable Ed25519 instance identity for SKM | `internal/marketplace` | Do not delete casually if licensed instance bound to ID. |
 | **crash/** | files | Safety subsystem on panic | Last-known crash context for debugging | `internal/safety` | Optional retention cleanup. |
@@ -18932,7 +18974,7 @@ Top-level packages under [internal/](https://github.com/ndx-au/sentinel/tree/mai
 | **Triggers & events** | `triggers`, `events` | Cron, webhooks, event bus, flow-defined triggers |
 | **Forms & UI data** | `forms`, `cache`, `uploads`, `yaml`, `core` | FormSystem, template pipeline, submissions |
 | **Persistence** | `state`, `vault`, `dbutil`, `pgmanager` | SQLite state, encrypted vault, kit DBs, PG pools |
-| **Content** | `cms`, `ccms`, `storage`, `storagebundle` | File CMS cache (`cms.db`), collection CMS, S3-compatible storage |
+| **Content** | `cms`, `ccms`, `theme`, `storage`, `storagebundle` | File CMS cache (`cms.db`), collection CMS, XSLT themes, S3-compatible storage |
 | **Realtime** | `ws` | WebSocket bus + Lua bindings |
 | **Security** | `security`, `auth`, `fsaccess` | Audit logging, auth helpers, filesystem policy enforcer |
 | **Ops & integration** | `docker`, `backup`, `git`, `marketplace`, `mcp`, `probes`, `mail`, `observability` | Compose stacks, backups, SKM, MCP server, mail, traces |
@@ -19298,9 +19340,15 @@ Before modifying routes in `gateway.setupRoutes()`, pause and confirm with maint
 
 ## Agentic AI — operator guide
 
-This guide explains how to enable LLM flows in an SRE. The operator path is **API Library + Vault → Agents validate → release controls → flow (`sn.ai.chat`) → trace in dashboard**.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md). Lua API details: [Lua API](/lua-api) (AI / Memory / RAG sections).
+The sections below record code that remains.
+They are not the path for a new flow.
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The Lua record is [Lua API](/lua-api).
 
 Harness regression: `go test ./internal/api -run TestAgenticAIOperatorPath` exercises this chain with a mock provider (no live API key required).
 
@@ -19515,9 +19563,17 @@ Dashboard RAG overview (`/rag`) surfaces the same embedded retrieval summary as 
 
 ## RAG retrieval evaluation
 
-Offline, fixture-driven retrieval benchmarks for the harness RAG stack. Live PG-backed eval against a running SRE is optional. **CI gates on embedded fixtures** in `internal/rag/testdata/retrieval_eval_fixtures.json`.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md) (AI-S04). Operator path for enabling RAG: [Agentic AI operator guide](/agentic-ai-operator).
+The sections below record retrieval tests that remain.
+They are not the path for a new flow.
+Live PG-backed eval against a running SRE is optional. **CI gates on embedded fixtures** in `internal/rag/testdata/retrieval_eval_fixtures.json`.
+
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The held operator page is the [Agentic AI operator guide](/agentic-ai-operator).
 
 ---
 
@@ -19617,9 +19673,17 @@ If PG or embedding providers are not configured, skip live smoke — fixture CI 
 
 ## AI provider extension guide
 
-This guide explains how to add a Go **runtime adapter** for a new `meta.runtime.provider` value in API Library. Operators register vendors in the dashboard. At startup, `BuildClientFromLibrary` connects the adapters.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo, not this docs tree): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md). Operator smoke path: [Agentic AI operator guide](/agentic-ai-operator).
+The sections below record adapter steps that remain.
+They are not the path for a new flow.
+Operators register vendors in the dashboard. At startup, `BuildClientFromLibrary` connects the adapters.
+
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The held operator page is the [Agentic AI operator guide](/agentic-ai-operator).
 
 ---
 
@@ -19947,6 +20011,10 @@ sentinel ccms install-refkit -p ./sre   # sn.ccms-pages-posts
 | GET | `/ccms/{ns}/{name}/collections/{collection}` | anonymous if published | Public list HTML |
 | GET | `/ccms/{ns}/{name}/collections/{collection}/{key}` | anonymous if published | Public detail HTML |
 
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
+
 #### Dashboard
 
 **Collections** (sidebar → `/collections`) replaces Headgres-studio. It provides plane descriptions, data plane status, migration lists, and a catalog of public forms. Catalog links currently open harness editors at the attached origin; a signed dashboard BFF edit path is planned for production-auth browsers.
@@ -20064,9 +20132,18 @@ Define access and the retention schedule through the same process.
 
 ## Agentic AI — UAT trail
 
-Hands-on acceptance trail for **M1 — Agentic AI completion**. Work through each section in order. Sample payloads are copy-paste ready.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$SRE` or `/home/...`. PowerShell is an optional Windows appendix, not the required path.
+Do not run this trail for a new project.
+The steps below record an earlier acceptance path.
+Sample payloads remain in the sections.
+
+Primary commands in the record are POSIX (`sentinel` or the local `sndev` build).
+Paths in the record use `$SRE`.
+PowerShell is an optional Windows appendix.
 
 | Reference | Path |
 |-----------|------|
@@ -20075,7 +20152,8 @@ Primary commands are POSIX (`sentinel` or the local `sndev` build). Paths use `$
 | Provider extension | [AI provider extension](/ai-provider-extension) |
 | UAT SRE (no git) | `$SRE` (example: `/home/$USER/sre/agentic-uat`) |
 
-**Time:** ~60–90 minutes with a live API key. **Without a key:** you can still complete sections marked *(no key)*.
+The earlier trail takes about 60 to 90 minutes with a live API key.
+Sections marked *(no key)* do not need a key.
 
 ---
 
@@ -20836,10 +20914,14 @@ Anonymous browse uses only:
 
 - `GET /ccms/{ns}/{name}/collections/{collection}`
 - `GET /ccms/{ns}/{name}/collections/{collection}/{key}`
+- Compound public rows use `k.{part}` query parameters on the collection path.
 
 Requirements: `collections/*.yaml` with `publication.public: true`, kit enabled,
 `data_plane.enabled: true`, and `data_plane.public_graphile_url` configured.
 Editor, status, and forms catalog routes stay authenticated.
+Editor and public handlers resolve the live Graphile schema.
+A compound key uses query parameters `k.{part}`.
+A single `id` value does not select a compound-key row.
 
 ### Protected editors
 
@@ -20999,6 +21081,8 @@ Direct NDX-IP directory sync (`ndx-ipd`) and relay failover (`ndx-relay`) ship i
 
 Sentinel and NDX develop evidence for future ISO/IEC 27001 and SOC 2 assurance.
 This guide does not claim ISO/IEC 27001 certification or SOC 2 attestation for Sentinel or NDX.
+Security programme v0.1 is not complete.
+This guide is not the release bar.
 Product tests contribute evidence.
 Assurance also needs controls across the organisation and an independent assessment.
 

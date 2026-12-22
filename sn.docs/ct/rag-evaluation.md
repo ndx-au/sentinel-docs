@@ -1,18 +1,26 @@
 ---
 title: "RAG retrieval evaluation"
-description: "Offline retrieval benchmarks, fixture tests, dashboard results, and optional tests against a live SRE."
+description: "Built-in AI is on hold. This page records retrieval tests that remain in the repository."
 type: Guide
 tags: [ai, rag]
-status: stable
+status: draft
 ---
 
 <!-- ndx-ste-mode: description -->
 
 # RAG retrieval evaluation
 
-Offline, fixture-driven retrieval benchmarks for the harness RAG stack. Live PG-backed eval against a running SRE is optional. **CI gates on embedded fixtures** in `internal/rag/testdata/retrieval_eval_fixtures.json`.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md) (AI-S04). Operator path for enabling RAG: [Agentic AI operator guide](/agentic-ai-operator).
+The sections below record retrieval tests that remain.
+They are not the path for a new flow.
+Live PG-backed eval against a running SRE is optional. **CI gates on embedded fixtures** in `internal/rag/testdata/retrieval_eval_fixtures.json`.
+
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The held operator page is the [Agentic AI operator guide](/agentic-ai-operator).
 
 ---
 

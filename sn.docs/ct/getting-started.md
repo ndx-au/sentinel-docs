@@ -104,7 +104,7 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 - No message broker (triggers are built in).
 - No language runtime (Lua VM is embedded in the binary).
 
-Docker is required for optional managed stacks (WordPress `--wp-central`, ccms Graphile, managed RAG).
+Docker is required for optional managed stacks (WordPress `--wp-central` and ccms Graphile). Managed RAG is on hold.
 
 ---
 
@@ -226,21 +226,11 @@ The dashboard is optional. Everything it does can also be done through the REST 
 Recent operator pages beyond flows include:
 - `/storage` for S3-compatible storage points.
 - `/backups` for scheduled PostgreSQL and folder backups.
-- `/rag` for the retrieval control plane.
 
-When Docker is available on the attached harness, the RAG page also offers `Enable Managed RAG`, which provisions and initializes the single harness-level RAG PostgreSQL stack automatically.
-
-The RAG page now exposes the full operator path for retrieval setup:
-- Select the PostgreSQL connection for the RAG store.
-- Select an explicit embedding provider from configured AI providers that support embeddings.
-- Choose the embedding model, task type, dimensions, and batch size.
-- Configure watch folders for text and multimodal ingestion.
-
-For multimodal retrieval, operators typically:
-1. Configure a provider such as Gemini on the `/agents` page with a valid API key or secret.
-2. Make sure that the provider shows embedding capability and a configured secret.
-3. Select that provider in `/rag` as the `Embedding Provider`.
-4. Choose the embedding model and initialize or backfill the corpus.
+Built-in AI is on hold.
+The `/rag` page and the `/agents` page remain in the dashboard.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+Do not use them for new flows.
 
 ### 5. Create a Kit and Your First Flow
 

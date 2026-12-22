@@ -21,8 +21,8 @@ okf_version: "0.2"
 * [WordPress with Sentinel](../sn.docs/ct/wordpress.md) - Sentinel WordPress architecture, central origin, preview rendering, and delivery at the edge.
 * [fcms (file CMS) — Operator Guide](../sn.docs/ct/sentinel-cms.md) - How to manage Markdown content, use fcms APIs, render HTML, and configure content access.
 * [MCP Agent Integration](../sn.docs/ct/mcp-agent-integration.md) - How to connect MCP clients to Sentinel and configure authentication, permissions, tools, resources, and prompts.
-* [RAG retrieval evaluation](../sn.docs/ct/rag-evaluation.md) - Offline retrieval benchmarks, fixture tests, dashboard results, and optional tests against a live SRE.
-* [AI provider extension guide](../sn.docs/ct/ai-provider-extension.md) - How to add a Go runtime adapter and connect it to API Library vendors, credential validation, and the dashboard.
+* [RAG retrieval evaluation](../sn.docs/ct/rag-evaluation.md) - Built-in AI is on hold. This page records retrieval tests that remain in the repository.
+* [AI provider extension guide](../sn.docs/ct/ai-provider-extension.md) - Built-in AI is on hold. This page records adapter steps that remain in the repository.
 * [Content planes — fcms, ccms, wpcms](../sn.docs/ct/content-planes.md) - Sentinel content planes: fcms for files, ccms for collections, and wpcms for WordPress.
 * [NDX Trust — SOC2 Type II preparation](../sn.docs/ct/ndx-trust-soc2.md) - Preparation for a SOC2 Type II observation period for hosted NDX systems.
 * [Agent Skills Library](../sn.docs/ct/agent-skills.md) - Choose and install an agent skill to deploy Sentinel, release a kit, diagnose a flow execution, restore kit SQLite data, or author a new skill.
@@ -35,7 +35,7 @@ okf_version: "0.2"
 # Reference
 
 * [HTTP API Reference](../sn.docs/ct/api-reference.md) - Reference for Sentinel HTTP endpoints, authentication, request and response data, pagination, event streams, and WebSockets.
-* [Lua API Reference](../sn.docs/ct/lua-api.md) - Reference for Lua flow APIs, context, HTTP, WebSockets, databases, secrets, AI, memory, and retrieval.
+* [Lua API Reference](../sn.docs/ct/lua-api.md) - Reference for Lua flow APIs. Built-in AI, memory, and retrieval are on hold.
 * [CLI Reference](../sn.docs/ct/cli-reference.md) - Reference for Sentinel commands, flags, environment variables, and common operator procedures.
 * [Harness HTTP route reference](../sn.docs/ct/harness-http-routes.md) - Reference for harness HTTP route prefixes, default kit behavior, keyhole configuration, and dashboard proxy mappings.
 * [The `.sentinel/` Directory](../sn.docs/ct/sentinel-directory.md) - Reference for local harness files, their storage engines, dependencies, backups, and proposed changes.
@@ -44,8 +44,8 @@ okf_version: "0.2"
 # Playbook
 
 * [Troubleshooting & FAQ](../sn.docs/ct/troubleshooting-faq.md) - Causes and corrective procedures for Sentinel startup, flows, databases, APIs, security, and Lua errors.
-* [Agentic AI — operator guide](../sn.docs/ct/agentic-ai-operator.md) - How to configure the API Library, vault, release controls, flows, and dashboard traces for LLM workflows.
-* [Agentic AI — UAT trail](../sn.docs/ct/agentic-ai-uat.md) - Acceptance procedures for Agentic AI completion, with example payloads and expected results.
+* [Agentic AI — operator guide](../sn.docs/ct/agentic-ai-operator.md) - Built-in AI is on hold. This page records operator steps that remain in the repository.
+* [Agentic AI — UAT trail](../sn.docs/ct/agentic-ai-uat.md) - Built-in AI is on hold. This page records an earlier acceptance trail.
 
 # Generated
 

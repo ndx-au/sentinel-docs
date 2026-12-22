@@ -1,18 +1,26 @@
 ---
 title: "AI provider extension guide"
-description: "How to add a Go runtime adapter and connect it to API Library vendors, credential validation, and the dashboard."
+description: "Built-in AI is on hold. This page records adapter steps that remain in the repository."
 type: Guide
 tags: [ai]
-status: stable
+status: draft
 ---
 
 <!-- ndx-ste-mode: description -->
 
 # AI provider extension guide
 
-This guide explains how to add a Go **runtime adapter** for a new `meta.runtime.provider` value in API Library. Operators register vendors in the dashboard. At startup, `BuildClientFromLibrary` connects the adapters.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
 
-Architecture reference (harness repo, not this docs tree): [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md). Operator smoke path: [Agentic AI operator guide](/agentic-ai-operator).
+The sections below record adapter steps that remain.
+They are not the path for a new flow.
+Operators register vendors in the dashboard. At startup, `BuildClientFromLibrary` connects the adapters.
+
+The architecture record is [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+The held operator page is the [Agentic AI operator guide](/agentic-ai-operator).
 
 ---
 

@@ -1,5 +1,7 @@
 # sentinel-docs
 
+Read the [workspace AGENTS.md](../AGENTS.md) first if it exists.
+
 Sentinel SRE serving the public Sentinel docs via the fcms plane. Staging: https://sn-docs.dwp.solutions (harness :8290). Production: https://docs.ndx-sentinel.com (user-managed VM).
 
 - Content lives in `sn.docs/ct/*.md` (frontmatter: `title`, `description`, required `type`, plus `tags` / `status`).

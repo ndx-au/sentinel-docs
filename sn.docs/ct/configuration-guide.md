@@ -813,6 +813,10 @@ The harness stores operational logs in a SQLite database. Over time, this databa
 
 ## Marketplace Configuration
 
+Marketplace kit install is not part of the current release.
+The commands remain in the binary.
+A release tag waits on license proof.
+
 The Sentinel Kit Marketplace (SKM) is the distribution platform for published kits. Configuration is stored in `.sentinel/config.json` under the `marketplace` key.
 
 **Initial setup:**

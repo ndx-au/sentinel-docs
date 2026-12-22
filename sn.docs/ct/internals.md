@@ -212,7 +212,7 @@ Top-level packages under [internal/](https://github.com/ndx-au/sentinel/tree/mai
 | **Triggers & events** | `triggers`, `events` | Cron, webhooks, event bus, flow-defined triggers |
 | **Forms & UI data** | `forms`, `cache`, `uploads`, `yaml`, `core` | FormSystem, template pipeline, submissions |
 | **Persistence** | `state`, `vault`, `dbutil`, `pgmanager` | SQLite state, encrypted vault, kit DBs, PG pools |
-| **Content** | `cms`, `ccms`, `storage`, `storagebundle` | File CMS cache (`cms.db`), collection CMS, S3-compatible storage |
+| **Content** | `cms`, `ccms`, `theme`, `storage`, `storagebundle` | File CMS cache (`cms.db`), collection CMS, XSLT themes, S3-compatible storage |
 | **Realtime** | `ws` | WebSocket bus + Lua bindings |
 | **Security** | `security`, `auth`, `fsaccess` | Audit logging, auth helpers, filesystem policy enforcer |
 | **Ops & integration** | `docker`, `backup`, `git`, `marketplace`, `mcp`, `probes`, `mail`, `observability` | Compose stacks, backups, SKM, MCP server, mail, traces |

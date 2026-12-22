@@ -1,6 +1,6 @@
 ---
 title: "Lua API Reference"
-description: "Reference for Lua flow APIs, context, HTTP, WebSockets, databases, secrets, AI, memory, and retrieval."
+description: "Reference for Lua flow APIs. Built-in AI, memory, and retrieval are on hold."
 type: Reference
 tags: [lua-api]
 status: stable
@@ -41,9 +41,6 @@ Every flow has access to:
 | `sn.ws` | WebSocket client with persistent connections and message bus |
 | `sn.db` | Kit-scoped SQLite database |
 | `sn.backup` | Read-only backup subsystem observation |
-| [`sn.ai`](#ai-snai) | AI chat, completion, embedding, and token accounting |
-| [`sn.memory`](#memory-snmemory) | Episodic memory management |
-| [`sn.rag`](#rag-snrag) | Retrieval-augmented document ingestion and search |
 | `sn.json` | JSON encoding and decoding |
 | `sn.crypto` | Cryptographic functions (HMAC, SHA256, random bytes) |
 | `sn.time` | Time utilities |
@@ -69,11 +66,11 @@ If you need file operations, use the built-in file connector (`sn.cn.sn.file.exe
 
 Long-running operational work such as scheduled backups remains harness-owned. Lua flows can observe backup state and react to backup lifecycle events, but they do not become the scheduler or worker for those jobs.
 
-The AI-facing namespaces are feature-gated from the Agents dashboard release controls. When a subsystem is off, outside the canary cohort, or under rollback, calls return explicit errors such as `"sn.ai is disabled"`, `"sn.memory is disabled"`, or `"sn.rag is disabled"`.
-
-Canary rollout hashes `ctx.execution_id` (fallback: `ctx.flow_name`) consistently. A `canary_percent` of 25 enables roughly 25% of executions. `rollback_active` disables all three subsystems regardless of the cohort.
-
-Before an AI call, examine `sn.ai.enabled` or handle the disabled error in `pcall`. The harness refreshes this value for each execution after `ctx` exists.
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
+The reference sections [AI](#ai-snai), [Memory](#memory-snmemory), and [RAG](#rag-snrag) record the code that remains.
 
 ---
 
@@ -1429,6 +1426,12 @@ return {ok = false, error = "All retries exhausted"}
 
 ## AI (sn.ai)
 
+Built-in AI is on hold.
+Sentinel will not release `sn.ai`, `sn.memory`, or `sn.rag`.
+The functions remain in this repository.
+Do not use them for new flows.
+This section records the code that remains.
+
 Harness-provided LLM API. Providers are configured by operators through the dashboard (API Library + Vault). Flows call `sn.ai` and do not make raw provider HTTP requests.
 
 `sn.ai.enabled` is a boolean reflecting release controls. When AI is disabled, every function returns `nil` and an error string `"sn.ai is disabled"`.
@@ -1622,13 +1625,20 @@ function main(params)
 end
 ```
 
-Operator setup: enable `sn.ai` on the Agents dashboard, register an AI-capable API Library vendor, and store the API key in Vault. Step-by-step smoke: [Agentic AI operator guide](/agentic-ai-operator). Architecture: [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
+Those operator steps are on hold.
+The held guide is the [Agentic AI operator guide](/agentic-ai-operator).
+Architecture: [`specs/agentic-ai.md`](https://github.com/ndx-au/sentinel/blob/main/specs/agentic-ai.md).
 
 ---
 
 ## Memory (sn.memory)
 
-Episodic conversational memory backed by harness SQLite storage. Enable from the Agents dashboard (Memory tab). Isolated by `agent_id` and `session_id`.
+This namespace is part of built-in AI.
+Built-in AI is on hold.
+Do not use `sn.memory` for new flows.
+This section records the code that remains.
+
+Episodic conversational memory backed by harness SQLite storage. The Agents dashboard Memory tab can enable it. Isolation uses `agent_id` and `session_id`.
 
 `sn.memory.enabled` reflects release and configuration. When disabled, functions return `nil, "sn.memory is disabled"`.
 
@@ -1673,7 +1683,12 @@ Kit wrappers (for example `sn.md.agent_memory` in `sn.core-agent`) add validatio
 
 ## RAG (sn.rag)
 
-Document ingestion and retrieval backed by PostgreSQL (with pgvector when configured). Initialize and enable RAG from the dashboard RAG page before calling these functions.
+This namespace is part of built-in AI.
+Built-in AI is on hold.
+Do not use `sn.rag` for new flows.
+This section records the code that remains.
+
+Document ingestion and retrieval backed by PostgreSQL (with pgvector when configured). The dashboard RAG page can initialize the store.
 
 `sn.rag.enabled` reflects release and configuration. When disabled, functions return `nil, "sn.rag is disabled"` (or `false, err` for `delete`).
 
