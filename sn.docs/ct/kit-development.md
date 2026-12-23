@@ -1,6 +1,6 @@
 ---
 title: "Kit Development Guide"
-description: "How to build Sentinel kits with flows, connectors, modules, forms, pages, templates, assets, and skill twins."
+description: "How to build NDX Sentinel kits with return function(ctx) flows, fl/*.yaml sidecars, lib/*.lua libraries, test/*.yaml fixtures, forms, pages, and skill twins."
 type: Guide
 tags: [kits]
 status: stable
@@ -71,21 +71,21 @@ acme.billing/
   kit.yaml.md                 # Skill twin for AI agent context
   README.md                   # Human/operator docs with compatibility matrix
 
-  fl/                         # Flows (Lua scripts -- the core business logic)
+  fl/                         # Flows (Lua scripts returning function(ctx))
     process-payment.lua
-    process-payment.lua.md    # Skill twin
+    process-payment.yaml      # Optional declarative trigger and limit sidecar
+    process-payment.lua.md    # Skill twin for AI agent context
     generate-invoice.lua
-    generate-invoice.lua.md
     refund.lua
-    refund.lua.md
 
-  cn/                         # Connectors (Lua scripts for external integrations)
+  lib/                        # Reusable kit Lua libraries (loaded via require())
     stripe.lua
-    stripe.lua.md
+    invoice.lua
 
-  md/                         # Modules (reusable Lua libraries)
-    invoice.lua               # Module: reusable code
-    invoice.lua.md            # Skill twin for the module
+  test/                       # Deterministic tests (run via sre test)
+    payment.yaml              # Declarative multi-step integration fixture
+    invoice_test.lua          # Isolated Lua unit test
+
   ct/                         # CMS content (.md files)
     hello-world.md            # CMS: Markdown content (if kit has CMS content)
 

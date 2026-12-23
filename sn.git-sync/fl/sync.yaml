@@ -1,0 +1,12 @@
+name: git-sync
+description: Synchronize the production documentation SRE every 5 minutes when enabled.
+triggers:
+  - cron: "*/5 * * * *"
+limits:
+  timeout: 45s
+requires:
+  - db
+  - http
+  - secret
+  - json
+  - log

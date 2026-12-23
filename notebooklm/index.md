@@ -4,19 +4,19 @@ okf_version: "0.2"
 
 # Overview
 
-* [Sentinel Documentation](../sn.docs/ct/index.md) - Sentinel uses one Go binary to discover, manage, and execute Lua workflows from a folder of plain files.
+* [NDX Sentinel Documentation](../sn.docs/ct/index.md) - NDX Sentinel uses a compiled Go binary (Server or Companion) to discover, manage, and execute Lua workflows from a folder of plain files.
 
 # Guide
 
-* [Getting Started with Sentinel](../sn.docs/ct/getting-started.md) - How to install Sentinel, create a project, run your first flow, and use the core components.
+* [Getting Started with NDX Sentinel](../sn.docs/ct/getting-started.md) - How to install NDX Sentinel (Server or Companion), create a project, run your first flow, and test it deterministically.
 * [Configuration Guide](../sn.docs/ct/configuration-guide.md) - Reference for shared project configuration, local infrastructure configuration, security, backups, and deployment.
-* [Kit Development Guide](../sn.docs/ct/kit-development.md) - How to build Sentinel kits with flows, connectors, modules, forms, pages, templates, assets, and skill twins.
+* [Kit Development Guide](../sn.docs/ct/kit-development.md) - How to build NDX Sentinel kits with return function(ctx) flows, fl/*.yaml sidecars, lib/*.lua libraries, test/*.yaml fixtures, forms, pages, and skill twins.
 * [Workflows and Patterns Guide](../sn.docs/ct/workflows-and-patterns.md) - Workflow patterns for webhooks, schedules, events, forms, content, containers, errors, logs, and tests.
 * [Triple-Access Pattern for Sentinel Services](../sn.docs/ct/triple-access-pattern.md) - How to share Sentinel business logic across REST API, CLI, and Lua interfaces.
 * [Edge Deployment Guide](../sn.docs/ct/edge-deployment.md) - How to deploy Sentinel behind a reverse proxy, configure TLS and edge security, and monitor production operation.
 * [Adversarial Testing & Probe Runner](../sn.docs/ct/adversarial-testing.md) - How to probe Sentinel APIs, test their contracts, find security vulnerabilities, and test the harness under load.
 * [Storage Points](../sn.docs/ct/storage.md) - How to register S3-compatible storage points, resolve public URLs, and use them for content and backups.
-* [Registration, occupy, and editions](../sn.docs/ct/licensing.md) - Sentinel registration, occupy leases, editions, credentials, and license enforcement.
+* [Registration, occupy, and editions](../sn.docs/ct/licensing.md) - NDX Sentinel editions, commercial eligibility, occupy leases, credentials, and license enforcement.
 * [Docker And Container Deployment](../sn.docs/ct/docker-and-containers.md) - How Sentinel detects Docker access, runs in containers, and manages the privileges from Docker socket access.
 * [WordPress with Sentinel](../sn.docs/ct/wordpress.md) - Sentinel WordPress architecture, central origin, preview rendering, and delivery at the edge.
 * [fcms (file CMS) — Operator Guide](../sn.docs/ct/sentinel-cms.md) - How to manage Markdown content, use fcms APIs, render HTML, and configure content access.
@@ -35,7 +35,7 @@ okf_version: "0.2"
 # Reference
 
 * [HTTP API Reference](../sn.docs/ct/api-reference.md) - Reference for Sentinel HTTP endpoints, authentication, request and response data, pagination, event streams, and WebSockets.
-* [Lua API Reference](../sn.docs/ct/lua-api.md) - Reference for Lua flow APIs. Built-in AI, memory, and retrieval are on hold.
+* [Lua API Reference](../sn.docs/ct/lua-api.md) - Reference for the NDX Sentinel unified Lua runtime, flow contract, declarative sidecars, sn.* capabilities, opaque secrets, and deterministic tests.
 * [CLI Reference](../sn.docs/ct/cli-reference.md) - Reference for Sentinel commands, flags, environment variables, and common operator procedures.
 * [Harness HTTP route reference](../sn.docs/ct/harness-http-routes.md) - Reference for harness HTTP route prefixes, default kit behavior, keyhole configuration, and dashboard proxy mappings.
 * [The `.sentinel/` Directory](../sn.docs/ct/sentinel-directory.md) - Reference for local harness files, their storage engines, dependencies, backups, and proposed changes.

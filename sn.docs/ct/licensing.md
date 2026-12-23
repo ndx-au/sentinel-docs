@@ -1,6 +1,6 @@
 ---
 title: "Registration, occupy, and editions"
-description: "Sentinel registration, occupy leases, editions, credentials, and license enforcement."
+description: "NDX Sentinel editions, commercial eligibility, occupy leases, credentials, and license enforcement."
 type: Guide
 tags: [licensing]
 status: stable
@@ -10,78 +10,86 @@ status: stable
 
 # Registration, occupy, and editions
 
-Sentinel is proprietary software of **NDX Pty Ltd** (GitHub org [`ndx-au`](https://github.com/ndx-au), public sites on **ndx.au**). Every production harness must **register** and **occupy a live slot** while it is online. There is no business grace: if occupy fails past the lease TTL (~180s), **flows do not start**.
+NDX Sentinel is proprietary software of **NDX Pty Ltd** (GitHub organization [`ndx-au`](https://github.com/ndx-au)).
+Production binaries require registration and a live occupy lease from `https://license.ndx.au`.
+When an occupy lease expires past its TTL (~180 seconds), new flow executions do not start.
 
-Marketplace kit install is not part of the current release.
-A release tag waits on license proof.
-The commands below remain in the binary.
+## Two-axis model
 
-## Editions
+NDX Sentinel separates **commercial eligibility** from **product edition**:
 
-| Edition | Name | Eligibility | Slots |
-|---------|------|-------------|-------|
-| **CE** | Sentinel CE | Orgs attesting **under $1M USD** annual revenue | Unlimited concurrent while occupy succeeds. HQ records usage for R&D and customer relations. |
-| **Enterprise** | Sentinel Enterprise | Above threshold, or any cloudless/on-prem org | **USD 100 per slot per month**, prepaid as dated batches of N concurrent slots × M months. |
+### Axis 1: Commercial eligibility
 
-Cloudless / on-prem org-license is **always paid** at the Enterprise rate, including sub-$1M orgs. Application and vetting are required.
+| Tier | Eligibility | Capacity |
+| --- | --- | --- |
+| **Community Free** | Organizations attesting annual revenue below **USD $1M** | Uncapped concurrent online instances across Server and Companion while occupy succeeds |
+| **Commercial Paid** | Organizations at or above **USD $1M**, or any cloudless on-premises deployment | Prepaid dated batches of concurrent slots per product |
 
-## Phone home (occupy)
+Cloudless on-premises `org-license` deployments always use paid capacity.
+
+### Axis 2: Product edition
+
+Product identity is compiled into the binary and cannot change via flags or environment variables:
+
+| Edition | Binaries | Trust domain | Typical use |
+| --- | --- | --- | --- |
+| **NDX Sentinel Server** | `snprod`, `sndev` | Server credential domain (`sk_ce_*`, `sk_ent_*`) | Shared servers, API gateway, dashboard, PostgreSQL, CMS planes, Docker, MCP, NDX-IP mesh |
+| **NDX Sentinel Companion** | `snlite`, `snlitedev` | Dedicated Companion v2 trust domain (`ndx_cmp_v2_*`, `ndx_lease_v2_*`) | Personal workstations and AI agent partners such as Hermes over loopback or Unix socket |
+
+Server and Companion capacity pools remain strictly separate.
+A Server credential never unlocks Companion, and a Companion credential never unlocks Server.
+
+## Occupy protocol
 
 | Item | Value |
-|------|--------|
-| HQ | `https://license.ndx.au` (`marketplace.license_url`) |
-| Kit catalog / device login | `https://kits.ndx.au` (`marketplace.url`) |
-| Heartbeat | ~60 seconds |
+| --- | --- |
+| License authority | `https://license.ndx.au` (`marketplace.license_url`) |
+| Kit catalog | `https://kits.ndx.au` (`marketplace.url`) |
+| Heartbeat interval | ~60 seconds |
 | Lease TTL | ~180 seconds (protocol TTL, not a grace window) |
-| Identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 + signed heartbeat |
+| Instance identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 key pair |
 
-`POST /v1/occupy` grants or denies a lease. CE still occupies. Paid orgs are refused with `NO_SLOT` or `ENTITLEMENT_EXPIRED` when concurrent online instances exceed unexpired prepaid batches.
+`POST /v1/occupy` grants or denies a Server slot lease.
+Companion uses domain-separated signed registration (`NDX-SENTINEL-COMPANION-REG-V2`) and lease (`NDX-SENTINEL-COMPANION-LEASE-V2`) envelopes.
+Offline instances free paid slots automatically when their lease expires.
 
-Register binds **identity**. Occupy binds the **seat**. Offline instances free paid slots when the lease expires.
+## First-run commands
 
-## Credentials
+<!-- ndx-ste-mode: procedure -->
 
-| Prefix | Edition |
-|--------|---------|
-| `sk_ce_*` | Sentinel CE |
-| `sk_free_*` | Legacy CE |
-| `sk_ent_*` | Enterprise |
-
-Stored in `.sentinel/config.json` as `marketplace.license_key`.
-
-## First-run
+Register an NDX Sentinel Server instance and start the harness:
 
 ```bash
-sentinel login          # device code against kits.ndx.au
-sentinel register       # occupy/CE path: org profile + instance bind against license.ndx.au
+sentinel login
+sentinel register
 sentinel harness start -p ./my-sre
 ```
 
-Manual: `sentinel license activate sk_ent_...`
+Install a Companion v2 credential and start `snlite`:
 
-## Enforcement
+```bash
+snlite register <ndx_cmp_v2_credential> -p ./my-sre
+snlite harness start -p ./my-sre --socket ./my-sre/.sentinel/snlite.sock
+```
 
-| State | Flows |
-|-------|-------|
-| Unregistered (prod) | Blocked |
-| Registered, live occupy lease | Run |
-| Expired credential | Blocked |
-| Occupy denied / lease lapsed | Blocked (`ErrNoSlot` on flow **start**) |
-| SMTP configured | License deny/lapse emails |
+## Enforcement states
 
-Flow **start** is gated. `/hl` still serves occupy fields (`slot_held`, `occupy_reason`, `lease_until`, `occupy_healthy`). Other HTTP endpoints may still answer.
+<!-- ndx-ste-mode: description -->
 
-`sentinel register` is the occupy/CE registration path (instance bind against `license.ndx.au`).
+| State | Flow execution |
+| --- | --- |
+| Unregistered production binary | Blocked (`REGISTRATION.REQUIRED`) |
+| Registered with live occupy lease | Allowed |
+| Expired credential | Blocked (`REGISTRATION.EXPIRED`) |
+| Occupy denied or lease lapsed | Blocked (`LICENSE.NO_SLOT`) |
 
-Dev builds (`-tags dev`) are not gated. Public `snprod` binaries set `PrereleaseRegistrationBypass=false`.
+Development builds (`sndev`, `snlitedev` built with `-tags dev`) bypass production registration gates for local development and testing.
 
-## Notices
+## Cloudless operation
 
-Occupy deny appears in harness logs (`AUDIT[license:occupy:…]`), dashboard header, `/mk/license`, `/hl` `marketplace`, and optional SMTP (`smtp.*` in `.sentinel/config.json`).
-
-## Cloudless
-
-Vetted paid orgs run **org-license** from [ndx-au/ndxHQ](https://github.com/ndx-au/ndxHQ) on their network. Sentinels occupy the local broker only. org-license syncs a signed entitlement blob to HQ over **outbound** HTTPS (optional Cloudflare Tunnel). Cached blob remains valid until `term_end`.
+Vetted paid organizations can run `org-license` from `ndx-au/ndxHQ` on a private network.
+Local NDX Sentinel instances occupy the local broker only.
+The broker syncs signed entitlement blobs with HQ over outbound HTTPS.
 
 ## Configuration
 
@@ -93,20 +101,9 @@ Vetted paid orgs run **org-license** from [ndx-au/ndxHQ](https://github.com/ndx-
     "license_key": "sk_ce_...",
     "registration_enabled": true,
     "telemetry_enabled": true
-  },
-  "smtp": {
-    "enabled": false,
-    "host": "",
-    "port": 587,
-    "from": "",
-    "to": [],
-    "license_notices": true
   }
 }
 ```
 
-`SENTINEL_LICENSE_URL` overrides `marketplace.license_url`. `SENTINEL_MARKETPLACE_URL` overrides kit catalog URL.
-
-## Reserved rights
-
-NDX Pty Ltd can add edition-specific code paths without changing the credential prefix format.
+Set `SENTINEL_LICENSE_URL` to override `marketplace.license_url`.
+Set `SENTINEL_MARKETPLACE_URL` to override `marketplace.url`.

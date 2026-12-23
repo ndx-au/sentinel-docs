@@ -29,8 +29,9 @@ Every command uses a project directory. If you omit `-p`, the command uses the c
 
 **Command groups:**
 
-- Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `lib`, `docs`, `approvals`, `version`.
-- Under `sentinel sre`: `init`, `secret`, `config`, `doctor`, `flow`, `connector`, `module`, `storage`, `bundle`, `kit`, `test`.
+- Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `mesh`, `docs`, `approvals`, `version`.
+- Under `sentinel sre`: `init`, `validate`, `test`, `secret`, `config`, `doctor`, `flow`, `storage`, `bundle`, `kit`.
+- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `register`, `audit`, `version`.
 
 There is no `sentinel start`. Use `sentinel harness start`.
 
@@ -40,35 +41,27 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 ### Building from Source
 
-Sentinel is written in Go. You need Go 1.26.10 or later installed on your system.
+NDX Sentinel is written in Go. You need Go 1.27.1 or later installed on your system.
 
-**Development build** (includes debug mode support):
+**Development build** (Server or Companion):
 
 ```bash
 git clone <repository-url>
 cd sentinel
-go build -tags dev -o sentinel ./cmd/sentinel
+go build -tags dev -o sndev ./cmd/sentinel
+go build -tags dev -o snlitedev ./cmd/snlite
 ```
 
-The `-tags dev` flag enables development features, including `api.debug_mode`. This mode permits operation without authentication tokens.
+The `-tags dev` flag enables local development features and bypasses production license registration.
 
-Use this build for local development and tests.
-
-**Release build** (production, smaller binary, no debug mode):
+**Release build** (stripped production binaries):
 
 ```bash
-go build -ldflags="-s -w" -o sentinel ./cmd/sentinel
+CGO_ENABLED=0 go build -ldflags="-s -w" -o snprod ./cmd/sentinel
+CGO_ENABLED=0 go build -ldflags="-s -w" -o snlite ./cmd/snlite
 ```
 
-The `-ldflags="-s -w"` flags strip the symbol table and debug information, producing a smaller binary. Release builds enforce that `api.debug_mode` cannot be set to `true` -- the harness will refuse to start if debug mode is enabled in the configuration.
-
-**On Windows:**
-
-```bash
-go build -tags dev -o sentinel.exe ./cmd/sentinel
-```
-
-After building, the binary is available as `./sentinel` (or `./sentinel.exe` on Windows). You can copy it anywhere on your system or add it to your PATH.
+Native Windows builds are retired. Run NDX Sentinel inside WSL2 on Windows x64 hosts.
 
 **Make sure that the installation works:**
 

@@ -1,6 +1,6 @@
 ---
-title: "Sentinel Documentation"
-description: "Sentinel uses one Go binary to discover, manage, and execute Lua workflows from a folder of plain files."
+title: "NDX Sentinel Documentation"
+description: "NDX Sentinel uses a compiled Go binary (Server or Companion) to discover, manage, and execute Lua workflows from a folder of plain files."
 type: Overview
 tags: [overview]
 status: stable
@@ -8,11 +8,16 @@ status: stable
 
 <!-- ndx-ste-mode: description -->
 
-# Sentinel Documentation
+# NDX Sentinel Documentation
 
-## What is Sentinel?
+## What is NDX Sentinel?
 
-Sentinel is a **git-native orchestration harness**. A single Go binary discovers, manages, and executes Lua workflows from a folder of plain files.
+NDX Sentinel is a **git-native orchestration harness**.
+A compiled Go binary discovers, manages, and executes Lua workflows from a folder of plain files.
+NDX Sentinel ships as two editions that share one compiled Lua runtime (`flowcatalog`, `flowrun`, `capabilities`, `flowtest`):
+
+- **NDX Sentinel Server (`snprod`, `sndev`):** Full operations harness with HTTP API, dashboard, PostgreSQL, CMS planes, backups, Docker, MCP, and NDX-IP mesh.
+- **NDX Sentinel Companion (`snlite`, `snlitedev`):** Lightweight local runtime (~12.6 MiB, sub-20 ms cold start) bound to loopback or a private Unix socket for local workstations and AI agent partners such as Hermes.
 
 > - **Git-Native:** Git tracks changes to the project files. You can audit those changes, restore earlier versions, and keep a remote copy.
 
@@ -26,7 +31,11 @@ Sentinel is a **git-native orchestration harness**. A single Go binary discovers
 
 You can define automation in Lua, track it in Git, and run it without Redis, Celery, or Kubernetes.
 
-The **harness** and the **SRE** have separate roles. The harness provides the runtime, API server, trigger engine, secret vault, and state database. The SRE (Sentinel Runtime Environment) contains kits, flows, connectors, modules, and configuration files. The harness reads the SRE and discovers its components. Git tracks the project files as the source of truth.
+The **harness** and the **SRE** have separate roles.
+The harness provides the runtime, API server, trigger engine, secret vault, and state database.
+The SRE (Sentinel Runtime Environment) contains kits, flows (`fl/*.lua` with optional `fl/*.yaml` sidecars), Lua libraries (`lib/*.lua`, `shared/*.lua`), deterministic tests (`test/*.yaml`, `test/*_test.lua`), and configuration files.
+Discovery, validation, and reload execute zero Lua instructions.
+Git tracks the project files as the source of truth.
 
 Sentinel provides context for AI agents. Each code file gets a paired `.md` skill twin. The HTTP API uses short endpoint prefixes to reduce token use: `/fl`, `/ex`, `/lg`, `/tr`, `/wh`. The runtime uses a single binary and an SRE folder.
 
@@ -48,8 +57,8 @@ For anyone writing Lua flows, building kits, or designing workflow automations:
 
 | # | Document | Time | What You Will Learn |
 |---|----------|------|---------------------|
-| 2 | [Lua API Reference](/lua-api) | 30 min | Complete API reference for Lua flows -- context object, HTTP client, WebSocket bus, database access, cryptography, JSON, time utilities, CMS content access, built-in modules and connectors |
-| 3 | [Kit Development Guide](/kit-development) | 45 min | Creating kits with flows, forms, pages, and UIs. Kit.yaml manifest. Databases and assets. Skill twins for AI context |
+| 2 | [Lua API Reference](/lua-api) | 30 min | Unified `return function(ctx)` flow contract, `fl/*.yaml` sidecars, `lib/*.lua` libraries, orthogonal `sn.*` capabilities, opaque `sn.secret.ref`, and deterministic `sre test` |
+| 3 | [Kit Development Guide](/kit-development) | 45 min | Building kits with flows, `lib/*.lua` libraries, `test/*.yaml` fixtures, forms, pages, databases, and skill twins |
 | 4 | [Workflows and Patterns](/workflows-and-patterns) | 30 min | Common workflow patterns, webhook handling, event cascades, error handling strategies, testing approaches |
 | 5 | [Triple-Access Pattern](/triple-access-pattern) | 45 min | Building services accessible through CLI, REST API, and Lua simultaneously. Architecture layering. Agent optimization |
 

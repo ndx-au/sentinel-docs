@@ -1,6 +1,6 @@
 ---
-title: "Getting Started with Sentinel"
-description: "How to install Sentinel, create a project, run your first flow, and use the core components."
+title: "Getting Started with NDX Sentinel"
+description: "How to install NDX Sentinel (Server or Companion), create a project, run your first flow, and test it deterministically."
 type: Guide
 tags: [getting-started]
 status: stable
@@ -8,15 +8,19 @@ status: stable
 
 <!-- ndx-ste-mode: description -->
 
-# Getting Started with Sentinel
+# Getting Started with NDX Sentinel
 
-This guide introduces Sentinel for developers, operators, and AI agents. It explains how to install Sentinel and run your first flow.
+This guide introduces NDX Sentinel for developers, operators, and AI agents.
+It explains how to install NDX Sentinel Server or Companion and run your first flow.
 
 ---
 
-## What is Sentinel?
+## What is NDX Sentinel?
 
-Sentinel is a **git-native orchestration harness**. It defines, schedules, and executes automated workflows. The harness is a compiled Go binary. It reads Lua scripts, YAML configuration, and supporting files from an SRE (Sentinel Runtime Environment). The harness provides an HTTP API, web dashboard, trigger engine, encrypted secret vault, and state database.
+NDX Sentinel is a **git-native orchestration harness**.
+It defines, schedules, and executes automated workflows from an SRE (Sentinel Runtime Environment).
+NDX Sentinel ships as **Server** (`snprod`/`sndev`) for shared infrastructure and **Companion** (`snlite`/`snlitedev`) for local workstations and AI agents such as Hermes.
+Both editions execute identical `return function(ctx)` Lua flows and identical deterministic `sre test` suites.
 
 You write workflow logic in Lua. Sentinel runs the workflows and manages their triggers and state. The core runtime needs one binary and one folder. It does not need Redis, Celery, Kubernetes, or a Docker Compose stack.
 
@@ -68,15 +72,20 @@ Kit directories follow a `{namespace}.{name}` naming convention. For example, `s
 
 ### Flows
 
-Flows are Lua scripts that do actual work. Registration requires three lifecycle functions. Two more hooks are optional:
+Every flow is a Lua script under `fl/` that returns one function:
 
-- `setup()` -- runs first, for initialization (required).
-- `main()` -- the primary logic (required).
-- `cleanup()` -- runs last, after success or failure (required).
-- `failed(err)` -- runs if setup or main throws an error (optional; auto no-op if omitted).
-- `timeout()` -- runs if the execution deadline is reached (optional).
+```lua
+return function(ctx)
+  sn.log.info("running " .. ctx.flow)
+  return { ok = true, input = ctx.input }
+end
+```
 
-Flows are discovered automatically from `fl/` directories inside kits. You do not need to register them anywhere -- just create a `.lua` file in the right place and restart (or let hot-reload pick it up).
+`ctx` carries invocation data only (`id`, `flow`, `kit`, `input`, `trigger`, `meta`).
+All host effects live under `sn.*` (`sn.db`, `sn.kv`, `sn.fs`, `sn.http`, `sn.secret.ref`, `sn.event.emit`, `sn.flow.call`, `sn.mail`).
+Optional `fl/<name>.yaml` sidecars declare triggers (`cron`, `event`, `webhook`), limits, and required capabilities.
+NDX Sentinel executes zero Lua instructions during discovery, listing, validation, or reload.
+Reusable Lua code belongs in `lib/*.lua` (loaded with `require()`), not legacy connector or module folders.
 
 ### Triggers
 
@@ -94,9 +103,10 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 - **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
 **Operating system support:**
-- **Linux** -- Recommended for production deployments. Tested on Ubuntu, Debian, and Fedora.
-- **MacOS** -- Fully supported for development. Works on both Intel and Apple Silicon.
-- **Windows** -- Supported for development. Use `sentinel.exe` instead of `sentinel` in all commands. Not recommended for production.
+- **Linux** -- Supported for Server (`snprod`/`sndev`) and Companion (`snlite`/`snlitedev`).
+- **macOS (Apple Silicon)** -- Supported for Server and Companion.
+- **OpenBSD and FreeBSD** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
+- **Windows** -- Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
 
 **Not required for core orchestration:**
 - No Docker, no container runtime.

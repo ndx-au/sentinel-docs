@@ -2,9 +2,8 @@
 
 # sentinel-docs
 
-This repository contains the public Sentinel documentation.
-A Sentinel SRE serves it through the **fcms** plane (file CMS).
-Staging uses **https://sn-docs.dwp.solutions**.
+This repository contains the public NDX Sentinel documentation.
+An NDX Sentinel SRE serves it through the **fcms** plane (file CMS).
 Production uses **https://docs.ndx-sentinel.com** on a dedicated VM.
 
 ## Layout
@@ -20,7 +19,7 @@ sn.docs/
   tp/                  Go templates (docs.gohtml = render, home.gohtml = landing)
   pb/                  static assets (style.css, favicon.ico)
   pg/home.yaml         default-kit catch-all page at /
-  fl/                  smoke tests (validated by `sentinel sre validate`)
+  test/                smoke tests (validated by `sentinel sre validate` and `sentinel sre test`)
 tools/relink.py        rewrites old relative doc links → /slug links
 tools/bundle_docs.py   OKF / NotebookLM sidecar (writes notebooklm/ only)
 tools/validate_skills.py validates skills/ frontmatter, links, manifest, and public-safety rules
