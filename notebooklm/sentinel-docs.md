@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-22T23:16:58Z"
+  at: "2026-12-23T00:46:21Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -20994,18 +20994,33 @@ exports:
 
 If `exports.flows` is empty, remote callers cannot invoke any flow on that NDX Sentinel instance.
 
-#### Machine-local mesh settings (`.sentinel/config.json`)
+#### Machine-local mesh configuration (`.sentinel/config.json`)
 
 Configure the local mesh runtime in `.sentinel/config.json`:
 
 ```json
 {
+  "api": {
+    "bind": "127.0.0.1",
+    "port": 8080
+  },
+  "deployment": {
+    "immutable": true,
+    "expected_revision": "0123456789abcdef0123456789abcdef01234567"
+  },
   "mesh": {
     "enabled": true,
     "mode": "embedded",
     "bundle_path": "mesh/bundle.cbor",
     "pin_path": "mesh/pin.json",
     "state_path": "mesh/device-state.json",
+    "directory_url": "https://directory.example:8443",
+    "directory_ca": "mesh/ca.pem",
+    "directory_cert": "mesh/client.pem",
+    "directory_key": "mesh/client.key",
+    "relay_url": "wss://relay.example/v1/relay",
+    "relay_pin": "<64-hex-sha256-spki-pin>",
+    "relay_direct": true,
     "dns_suffix": "ndx.internal",
     "dns_stale_grace": "15m",
     "ops_socket": "mesh/ops.sock"
@@ -21016,11 +21031,29 @@ Configure the local mesh runtime in `.sentinel/config.json`:
 Relative paths resolve beneath the `.sentinel/` directory.
 Two operating modes exist:
 
-- `embedded`: runs the userspace WireGuard and hybrid TLS 1.3 engine inside the NDX Sentinel process using Mode 0 signed bundles.
+- `embedded`: runs the userspace WireGuard and hybrid TLS 1.3 engine inside the NDX Sentinel process using Mode 0 signed bundles or Mode 1 and Mode 2 live directory streams.
 - `broker`: connects to an out-of-process `ndx-netd` daemon over `broker_socket` so the harness holds no private NDX-IP keys.
+
+In Mode 1 or Mode 2 (`Pin.OnlineMode` equal to `1` or `2`), omit `bundle_path` and set `directory_url`, `directory_ca`, `directory_cert`, and `directory_key`.
+The harness fetches the initial signed view, streams updates from `/v3/stream` with `minimum_generation`, and applies revocations immediately.
+Transient disconnects retry with bounded exponential backoff, while `ROLLBACK`, `REVOKED`, `EQUIVOCATION`, and `TRUST` errors halt directory sync immediately.
+
+When `relay_url` and `relay_pin` are set, the harness connects through `ndx-relay` using `HybridBind` and refreshes peer relay handles from signed directory views.
+Set `relay_direct` to `true` to keep direct UDP active alongside relay failover.
 
 The optional `ops_socket` opens a local `AF_UNIX` socket with mode `0600` for single-host CLI inspection without opening a TCP admin port.
 On Linux and OpenBSD, the broker enforces kernel `SO_PEERCRED` peer-UID verification; FreeBSD enforces `LOCAL_PEERCRED`.
+
+#### Explicit API bind and immutable deployments
+
+Use `--bind` (`api.bind`) on `sentinel harness start` to bind the HTTP or TLS gateway to an explicit IPv4 or IPv6 interface.
+Wildcard binds (`0.0.0.0` or `::`) emit a startup warning and log the resolved listener address.
+
+Use `--immutable` (`deployment.immutable`) on appliance or production hosts to keep the checked-out SRE read-only at runtime:
+
+- Disables automatic skill-twin file creation, orphan cleanup, Git SSH setup, and Git auto-sync.
+- Blocks source-file and Git write endpoints on the HTTP API gateway.
+- When `--expected-revision` (`deployment.expected_revision`) is set, requires the exact full commit SHA at `HEAD` with zero tracked modifications.
 
 ### Operations API (`/ops/v1/*`)
 
@@ -21070,9 +21103,9 @@ When `--target` specifies a DNS name or `ndi:` device ID, the CLI opens the NDX-
 
 ### Current scope and limits
 
-In the current release, embedded mode uses Mode 0 signed bundles for static peer and grant distribution.
-Broker mode (`ndx-netd`) supports both C1 service reads and signed C2 `POST` writes (`OperationID` forwarded as `X-Ndx-Operation-Id`), while inbound broker listeners remain a future upstream enhancement.
-Direct NDX-IP directory sync (`ndx-ipd` with safe Raft WAL compaction and authenticated tip restarts) and relay failover (`ndx-relay` with rotated key admission) ship in `github.com/ndx-au/ndx-ip` and wire into NDX Sentinel in subsequent phases.
+Embedded mode supports Mode 0 static bundles, Mode 1 single-node directory streams, Mode 2 three-node Raft directory clusters, and `HybridBind` relay failover via `ndx-relay`.
+Broker mode (`ndx-netd`) supports all six C1 read and signed C2 `POST` operations (`OperationID` forwarded as `X-Ndx-Operation-Id`), while inbound broker listeners remain an upstream enhancement.
+For PostgreSQL connectivity over the same `ndx-ip` overlay (`ndx-stream-v1`), use the companion Apache-2.0 repository `github.com/ndx-au/ndx-pg`.
 
 # Security readiness and shared responsibility
 
