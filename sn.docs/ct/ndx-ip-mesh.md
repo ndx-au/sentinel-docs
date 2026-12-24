@@ -75,6 +75,10 @@ Configure the local mesh runtime in `.sentinel/config.json`:
     "pin_path": "mesh/pin.json",
     "state_path": "mesh/device-state.json",
     "directory_url": "https://directory.example:8443",
+    "directory_urls": [
+      "https://directory-a.example:8443",
+      "https://directory-b.example:8443"
+    ],
     "directory_ca": "mesh/ca.pem",
     "directory_cert": "mesh/client.pem",
     "directory_key": "mesh/client.key",
@@ -94,9 +98,12 @@ Two operating modes exist:
 - `embedded`: runs the userspace WireGuard and hybrid TLS 1.3 engine inside the NDX Sentinel process using Mode 0 signed bundles or Mode 1 and Mode 2 live directory streams.
 - `broker`: connects to an out-of-process `ndx-netd` daemon over `broker_socket` so the harness holds no private NDX-IP keys.
 
-In Mode 1 or Mode 2 (`Pin.OnlineMode` equal to `1` or `2`), omit `bundle_path` and set `directory_url`, `directory_ca`, `directory_cert`, and `directory_key`.
+In Mode 1 or Mode 2 (`Pin.OnlineMode` equal to `1` or `2`), omit `bundle_path` and set `directory_urls` (or `directory_url`), `directory_ca`, `directory_cert`, and `directory_key`.
+When `directory_urls` lists multiple endpoints, NDX Sentinel Server fails over across directory endpoints automatically.
 The harness fetches the initial signed view, streams updates from `/v3/stream` with `minimum_generation`, and applies revocations immediately.
 Transient disconnects retry with bounded exponential backoff, while `ROLLBACK`, `REVOKED`, `EQUIVOCATION`, and `TRUST` errors halt directory sync immediately.
+NDX Sentinel Server reloads mesh TLS certificates atomically on disk updates without dropping the overlay.
+Authenticated operators can inspect live mesh diagnostics through `GET /v2/diagnostics`.
 
 When `relay_url` and `relay_pin` are set, the harness connects through `ndx-relay` using `HybridBind` and refreshes peer relay handles from signed directory views.
 Set `relay_direct` to `true` to keep direct UDP active alongside relay failover.

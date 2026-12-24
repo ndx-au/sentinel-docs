@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-23T15:13:45Z"
+  at: "2026-12-24T05:28:18Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -685,9 +685,10 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 - **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
 **Operating system support:**
-- **Linux** -- Supported for Server (`snprod`/`sndev`) and Companion (`snlite`/`snlitedev`).
-- **macOS (Apple Silicon)** -- Supported for Server and Companion.
-- **OpenBSD and FreeBSD** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
+- **Linux (`amd64` / `arm64`)** -- Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
+- **macOS (`arm64`, Apple Silicon)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion.
+- **OpenBSD 8.0 (`amd64`)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only; use `/hl` or `/v2/health/live` on OpenBSD.
+- **FreeBSD (`amd64` / `arm64`)** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
 - **Windows** -- Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
 
 **Not required for core orchestration:**
@@ -4849,6 +4850,7 @@ Start the harness API server. The harness discovers all kits in the project dire
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--bind <addr>` | `""` | Bind address (`host` or `host:port`). Do not combine `--bind host:port` with an explicit `--port` flag. |
 | `--port <int>` | `8080` | HTTP port for the API server. The gateway binds all interfaces (`:PORT`). Ports 8080-8090 are within the dashboard's auto-discovery range. |
 | `--wp-central` | `false` | Enable the wp-central WordPress reverse proxy. |
 | `--wp-port <int>` | (from `sentinel.yaml`, default `8800`) | Dedicated `sn.wp-central` WordPress ingress port. Only applies when `wp_central.enabled` is true. Overrides `wp_central.port` for that run. |
@@ -5045,7 +5047,9 @@ Manage a standalone WordPress reverse proxy. Boots only the WP gateway without f
 
 #### ps
 
-Show all running Sentinel services (harness, dashboard, wp-proxy) in a unified table.
+Show all running NDX Sentinel services (harness, dashboard, wp-proxy) in a unified table.
+`sentinel ps` is Linux-only.
+On OpenBSD and other non-Linux systems, `sentinel ps` exits with status 1; use `GET /hl` or `GET /v2/health/live` instead.
 
 ```bash
 ./sentinel ps
@@ -7495,6 +7499,54 @@ Common causes:
 8. **Back up the vault regularly**: The vault contains secrets that cannot be recovered without a backup.
 9. **Rotate credentials quarterly**: Schedule rotation for tokens, passphrases, and certificates.
 10. **Test your recovery procedure**: Periodically make sure that you can restore from backups and that all passphrases are still available.
+
+---
+
+### NDX Sentinel Companion (`snlite`) and Control v2
+
+NDX Sentinel Companion stores durable execution history across restarts in `.sentinel/control.db`.
+Companion enforces private `0700` permissions on `.sentinel/` and `0600` permissions on local state files.
+
+#### Outbound HTTPS allowlisting and secrets
+
+Configure outbound CRM and API access in `.sentinel/config.json`:
+
+```json
+{
+  "outbound": {
+    "origins": ["https://crm.example.com"],
+    "credentials": {
+      "crm_token": {
+        "secret": "CRM_API_KEY",
+        "origins": ["https://crm.example.com"],
+        "header": "Authorization",
+        "prefix": "Bearer "
+      }
+    }
+  }
+}
+```
+
+Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of names to strings.
+Flows reference credentials through opaque `sn.secret.ref` handles.
+The secret listing endpoint returns secret names only.
+For local development builds only, `outbound.allow_insecure_loopback` permits loopback HTTP targets.
+Production builds deny insecure loopback requests.
+
+#### Control v2 C3 approval policy
+
+Place an optional `.sentinel/control.json` file in `.sentinel/` to require server-side C3 approvals:
+
+```json
+{
+  "key": "<base64-encoded-key-at-least-32-bytes>",
+  "c3": ["acme.crm/delete_contact"]
+}
+```
+
+Use a distinct approval key for each deployment.
+Dynamic trigger writes return HTTP 501 `UNSUPPORTED` on Companion.
+Use declarative kit sidecars (`fl/*.yaml`) or event-driven forms on Companion.
 
 # Kit Development Guide
 
@@ -15315,6 +15367,38 @@ Without `default_kit`, the harness registers full kit routes at **`/kt/...`** as
 
 ---
 
+### Control v2 API (`/v2/*`)
+
+NDX Sentinel Server and NDX Sentinel Companion expose the same authenticated Control v2 contract under `/v2/*`.
+Both editions back `/v2/*` with a durable SQLite intent-before-dispatch ledger (`.sentinel/control.db` on Companion).
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/v2/identity` | Return `edition`, `product`, `build`, `version`, and authenticated `principal` |
+| `GET` | `/v2/capabilities` | Return `api_version` (`"2"`) and boolean capability flags for the running edition |
+| `POST` | `/v2/operations` | Record intent, check C3 approval policy, and dispatch a flow with `operation_id` |
+| `GET` | `/v2/operations/{id}` | Read operation state, execution details, and receipt by `operation_id` |
+| `GET` | `/v2/executions` | List durable executions from the ledger |
+| `GET` | `/v2/executions/{id}` | Read execution state and receipt by `execution_id` |
+| `GET` | `/v2/executions/{id}/logs` | Return structured execution logs (`level`, `msg`) |
+| `GET` | `/v2/health/live` | Liveness probe (`{ok: true}`) |
+| `GET` | `/v2/health/ready` | Readiness probe (`{ok: true}`) |
+| `GET` | `/v2/diagnostics` | Return ledger diagnostics and mesh runtime diagnostics (`null` when mesh is inactive) |
+
+The ledger records intent and consumes signed approvals in one transaction before dispatch.
+Reusing an `operation_id` with different input returns `INTENT_CONFLICT`.
+Reopening an interrupted execution after a crash marks the record `OUTCOME_UNCERTAIN` and prevents automatic redispatch.
+
+For consequence class `C3` or flows listed in `.sentinel/control.json`, the server requires an intent-bound HMAC-SHA256 approval envelope.
+Missing evidence returns `APPROVAL_REQUIRED`.
+A mismatched pinned revision returns `STALE_AUTHORITY`.
+An invalid signature, expired approval, or replayed approval returns `DENIED`.
+
+On NDX Sentinel Companion (`snlite`), dynamic trigger writes (`/tr`) return HTTP 501 with `UNSUPPORTED`.
+Use event-driven form or kit sidecars on Companion instead of dynamic trigger writes.
+
+---
+
 ### Triggers, secrets, data services
 
 | Prefix | Purpose |
@@ -18764,6 +18848,10 @@ Configure the local mesh runtime in `.sentinel/config.json`:
     "pin_path": "mesh/pin.json",
     "state_path": "mesh/device-state.json",
     "directory_url": "https://directory.example:8443",
+    "directory_urls": [
+      "https://directory-a.example:8443",
+      "https://directory-b.example:8443"
+    ],
     "directory_ca": "mesh/ca.pem",
     "directory_cert": "mesh/client.pem",
     "directory_key": "mesh/client.key",
@@ -18783,9 +18871,12 @@ Two operating modes exist:
 - `embedded`: runs the userspace WireGuard and hybrid TLS 1.3 engine inside the NDX Sentinel process using Mode 0 signed bundles or Mode 1 and Mode 2 live directory streams.
 - `broker`: connects to an out-of-process `ndx-netd` daemon over `broker_socket` so the harness holds no private NDX-IP keys.
 
-In Mode 1 or Mode 2 (`Pin.OnlineMode` equal to `1` or `2`), omit `bundle_path` and set `directory_url`, `directory_ca`, `directory_cert`, and `directory_key`.
+In Mode 1 or Mode 2 (`Pin.OnlineMode` equal to `1` or `2`), omit `bundle_path` and set `directory_urls` (or `directory_url`), `directory_ca`, `directory_cert`, and `directory_key`.
+When `directory_urls` lists multiple endpoints, NDX Sentinel Server fails over across directory endpoints automatically.
 The harness fetches the initial signed view, streams updates from `/v3/stream` with `minimum_generation`, and applies revocations immediately.
 Transient disconnects retry with bounded exponential backoff, while `ROLLBACK`, `REVOKED`, `EQUIVOCATION`, and `TRUST` errors halt directory sync immediately.
+NDX Sentinel Server reloads mesh TLS certificates atomically on disk updates without dropping the overlay.
+Authenticated operators can inspect live mesh diagnostics through `GET /v2/diagnostics`.
 
 When `relay_url` and `relay_pin` are set, the harness connects through `ndx-relay` using `HybridBind` and refreshes peer relay handles from signed directory views.
 Set `relay_direct` to `true` to keep direct UDP active alongside relay failover.
