@@ -103,9 +103,10 @@ Because the SRE is a plain folder, you simply `git init`, commit your files, and
 - **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
 **Operating system support:**
-- **Linux** -- Supported for Server (`snprod`/`sndev`) and Companion (`snlite`/`snlitedev`).
-- **macOS (Apple Silicon)** -- Supported for Server and Companion.
-- **OpenBSD and FreeBSD** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
+- **Linux (`amd64` / `arm64`)** -- Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
+- **macOS (`arm64`, Apple Silicon)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion.
+- **OpenBSD 8.0 (`amd64`)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only; use `/hl` or `/v2/health/live` on OpenBSD.
+- **FreeBSD (`amd64` / `arm64`)** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
 - **Windows** -- Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
 
 **Not required for core orchestration:**

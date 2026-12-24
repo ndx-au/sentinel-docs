@@ -1135,3 +1135,51 @@ Common causes:
 8. **Back up the vault regularly**: The vault contains secrets that cannot be recovered without a backup.
 9. **Rotate credentials quarterly**: Schedule rotation for tokens, passphrases, and certificates.
 10. **Test your recovery procedure**: Periodically make sure that you can restore from backups and that all passphrases are still available.
+
+---
+
+## NDX Sentinel Companion (`snlite`) and Control v2
+
+NDX Sentinel Companion stores durable execution history across restarts in `.sentinel/control.db`.
+Companion enforces private `0700` permissions on `.sentinel/` and `0600` permissions on local state files.
+
+### Outbound HTTPS allowlisting and secrets
+
+Configure outbound CRM and API access in `.sentinel/config.json`:
+
+```json
+{
+  "outbound": {
+    "origins": ["https://crm.example.com"],
+    "credentials": {
+      "crm_token": {
+        "secret": "CRM_API_KEY",
+        "origins": ["https://crm.example.com"],
+        "header": "Authorization",
+        "prefix": "Bearer "
+      }
+    }
+  }
+}
+```
+
+Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of names to strings.
+Flows reference credentials through opaque `sn.secret.ref` handles.
+The secret listing endpoint returns secret names only.
+For local development builds only, `outbound.allow_insecure_loopback` permits loopback HTTP targets.
+Production builds deny insecure loopback requests.
+
+### Control v2 C3 approval policy
+
+Place an optional `.sentinel/control.json` file in `.sentinel/` to require server-side C3 approvals:
+
+```json
+{
+  "key": "<base64-encoded-key-at-least-32-bytes>",
+  "c3": ["acme.crm/delete_contact"]
+}
+```
+
+Use a distinct approval key for each deployment.
+Dynamic trigger writes return HTTP 501 `UNSUPPORTED` on Companion.
+Use declarative kit sidecars (`fl/*.yaml`) or event-driven forms on Companion.

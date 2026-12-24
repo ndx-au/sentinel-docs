@@ -275,6 +275,7 @@ Start the harness API server. The harness discovers all kits in the project dire
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--bind <addr>` | `""` | Bind address (`host` or `host:port`). Do not combine `--bind host:port` with an explicit `--port` flag. |
 | `--port <int>` | `8080` | HTTP port for the API server. The gateway binds all interfaces (`:PORT`). Ports 8080-8090 are within the dashboard's auto-discovery range. |
 | `--wp-central` | `false` | Enable the wp-central WordPress reverse proxy. |
 | `--wp-port <int>` | (from `sentinel.yaml`, default `8800`) | Dedicated `sn.wp-central` WordPress ingress port. Only applies when `wp_central.enabled` is true. Overrides `wp_central.port` for that run. |
@@ -471,7 +472,9 @@ Manage a standalone WordPress reverse proxy. Boots only the WP gateway without f
 
 ### ps
 
-Show all running Sentinel services (harness, dashboard, wp-proxy) in a unified table.
+Show all running NDX Sentinel services (harness, dashboard, wp-proxy) in a unified table.
+`sentinel ps` is Linux-only.
+On OpenBSD and other non-Linux systems, `sentinel ps` exits with status 1; use `GET /hl` or `GET /v2/health/live` instead.
 
 ```bash
 ./sentinel ps
