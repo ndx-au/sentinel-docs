@@ -64,7 +64,7 @@ The foundational skill in the library is **`sn-skill-creator`** (`skills/sn-skil
 1. **Discovering the live Sentinel environment** — reading MCP resources (`sentinel://kits`, `sentinel://flows`, `sentinel://harness/status`) or inspecting local SRE files.
 2. **Splitting judgment from procedural work** — deciding what stays in `SKILL.md` versus what becomes a kit (`fl/`, `cn/`, `md/`, `fm/`, `events.yaml`).
 3. **Selecting the invocation surface** — MCP (`flow_run`, `event_emit`), HTTP API (`POST /fl/{ns}.{name}/{flow}/run`, `GET /ex/{id}`, `GET /ex/{id}/lg`), Webhooks (`/wh/*`), Triggers (`cron`, `webhook`, `event`, `form`), or CLI (`sentinel sre flow run`).
-4. **Enforcing security & public-safety boundaries** — vault-only secrets (`ctx.secret`), `.sentinel/execution-policy.json` and `sentinel approvals`, least-privilege MCP risk classes, and zero leakage of internal operational details.
+4. **Enforcing security & public-safety boundaries** — opaque vault secrets (`sn.secret.ref`), `.sentinel/execution-policy.json` and `sentinel approvals`, least-privilege MCP risk classes, and zero leakage of internal operational details.
 5. **Validating & testing** — running `sentinel sre validate`, `sentinel sre test`, and `python3 tools/validate_skills.py`.
 
 ---

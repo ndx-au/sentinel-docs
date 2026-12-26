@@ -526,7 +526,7 @@ logger.Error("vendor_delete_failed",
 - Use slog-style logging (key-value pairs, not printf format strings). This produces structured logs that are easy to parse and filter.
 - Include IDs and names that identify the entity and operation in each log entry.
 - Log errors with the `"error"` key so log aggregators can filter on it.
-- The CLI inherits the Runner's logger. The API has its own middleware logger for request-level events. Lua flows log through `ctx.log()` from the execution context.
+- The CLI inherits the Runner's logger. The API has its own middleware logger for request-level events. Lua flows log through `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`).
 
 ---
 

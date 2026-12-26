@@ -282,7 +282,7 @@ error: SYSTEM.ERROR - flow execution failed
    ```bash
    curl -s http://localhost:8080/ex/exec_abc123/lg
    ```
-   The logs show every `ctx.log()` call the flow made before it failed, which helps you identify which step failed and why.
+   The logs show every `sn.log.*` call the flow made before it failed, which helps you identify which step failed and why.
 
 3. **Enable debug logging for maximum detail:**
    ```bash
@@ -298,7 +298,7 @@ error: SYSTEM.ERROR - flow execution failed
 secret 'api_key' not found
 ```
 
-**Understanding the cause:** The flow called `ctx.secret("api_key")`, but the vault has no secret with that name. A wrong name or a missing secret causes this error.
+**Understanding the cause:** The flow referenced `sn.secret.ref("api_key")`, but the vault has no secret with that name (`secret.unavailable`). A wrong name or a missing secret causes this error.
 
 **Solutions:**
 
@@ -355,9 +355,11 @@ Examine each stage in sequence.
 5. **Check signature verification if HMAC is configured:**
    Note: HMAC verification is done automatically by the harness for webhook triggers with HMAC configured. If the signature is invalid, the request is rejected before your flow runs. To debug, examine the received signature header:
    ```lua
-   -- Webhook data arrives in main(params); HTTP headers are in ctx.req.headers
-   local sig_header = ctx.req.headers["x-hub-signature-256"]
-   ctx.log("info", "Received signature header: " .. (sig_header or "missing"))
+   -- Webhook data arrives in ctx.input; trigger details are in ctx.trigger
+   return function(ctx)
+     sn.log.info("Webhook trigger: " .. tostring(ctx.trigger and ctx.trigger.name or "unknown"))
+     return { ok = true }
+   end
    ```
 
 6. **Examine IP whitelist (CIDR) configuration.** If a whitelist is configured, make sure that it includes your source IP range. Requests from other IPs face silent rejection.
@@ -889,7 +891,7 @@ if user then
   local name = user.name
   -- proceed with name
 else
-  ctx.log("error", "User not found")
+  sn.log.error("User not found")
 end
 ```
 
@@ -906,14 +908,14 @@ error: attempt to concatenate a nil value
 ```lua
 -- WRONG: count might be nil
 local count = nil
-ctx.log("info", "Count: " .. count)  -- Error!
+sn.log.info("Count: " .. count)  -- Error!
 
 -- RIGHT: Provide a fallback value
 local count = nil
-ctx.log("info", "Count: " .. (count or "unknown"))
+sn.log.info("Count: " .. (count or "unknown"))
 
 -- Also RIGHT: Convert explicitly
-ctx.log("info", "Count: " .. tostring(count))  -- "Count: nil"
+sn.log.info("Count: " .. tostring(count))  -- "Count: nil"
 ```
 
 ### "bad argument to 'table.insert'"
@@ -974,17 +976,20 @@ No form found with stub: my-form
 
 **Solution:** The event name follows the pattern `kf.{namespace}.{kit-name}.{form-stub}`. For example, a form with stub `payment` in kit `acme.billing` emits the event `kf.acme.billing.payment`.
 
-```lua
-function setup()
-  -- The event name must match exactly: kf.{namespace}.{kit-name}.{form-stub}
-  event("kf.acme.billing.payment")
-end
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - event: "kf.acme.billing.payment"
+```
 
-function main(params)
-  -- Form field values are available via ctx.fm.{stub}.{field}
-  local amount = ctx.fm.payment.amount
+```lua
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  -- Submitted form fields arrive directly in ctx.input
+  local amount = ctx.input and ctx.input.amount
   -- process the submission
-  return {ok = true}
+  return { ok = true, amount = amount }
 end
 ```
 

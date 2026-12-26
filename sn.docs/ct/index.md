@@ -323,7 +323,7 @@ Production controls include more than bearer tokens and TLS. See [Security readi
 2. **Encryption at rest** -- AES-256-GCM for the vault. SQLCipher for the state database is **opt-in** (`state.encrypt_db`, default false).
 3. **Transport** -- Native TLS or a reverse proxy (Caddy/nginx).
 4. **Execution policy** -- `.sentinel/execution-policy.json` and `sentinel approvals grant` for restricted native actions.
-5. **FS Control** -- rooted filesystem access through `ctx.fs`.
+5. **Workspace confinement & FS Control** -- rooted, symlink-safe filesystem access through `sn.fs.*` (`internal/fsroot`).
 6. **Occupy lease** -- production flow start requires a live license lease. Health (`/hl`) still answers.
 
 See [Configuration Guide: Security](/configuration-guide#security-configuration) and [Edge Deployment](/edge-deployment) for TLS.

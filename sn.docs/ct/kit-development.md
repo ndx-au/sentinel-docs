@@ -444,344 +444,210 @@ config:
 
 ## Flows (fl/)
 
-Flows are the core business logic of a kit. Each `.lua` file in the `fl/` directory becomes a runnable flow, identified by its filename (without the `.lua` extension).
+Flows are the core business logic of a kit. Each `.lua` file in the `fl/` directory becomes a runnable flow, identified by its filename (without the `.lua` extension). Both NDX Sentinel Server and NDX Sentinel Companion execute the exact same flow contract.
 
-### Flow Lifecycle
+### Flow Contract
 
-Every flow follows a strict lifecycle. Registration requires `setup`, `main`, and `cleanup`. `failed` and `timeout` are optional:
+Every flow file under `fl/<name>.lua` returns one function that receives a data-only `ctx` table:
 
 ```lua
-function setup()
-  -- Called before main(). Use for initialization, resource allocation,
-  -- or pre-flight checks. Required.
-end
-
-function main(params)
-  -- The primary entry point. This is where your business logic goes.
-  -- Called after setup() completes successfully. Required.
-  --
-  -- The params table contains trigger data (webhook payload, cron metadata,
-  -- event data, etc.). The ctx global is also available here with logging,
-  -- secrets, execution metadata, and trigger information.
-end
-
-function cleanup()
-  -- Called last after main() (whether success or failure).
-  -- Use for releasing resources, closing connections, or final logging.
-  -- Required.
-end
-
-function failed(err)
-  -- Called when setup() or main() throws. Optional (auto no-op if omitted).
-  -- The err parameter contains the error message.
-  -- Use for error reporting, alerting, or rollback logic.
-end
-
-function timeout()
-  -- Optional. Called when execution hits the deadline.
+-- acme.billing/fl/hello.lua
+return function(ctx)
+  sn.log.info("running flow " .. ctx.flow)
+  return {
+    ok = true,
+    input = ctx.input,
+  }
 end
 ```
 
-**Execution order:**
+Legacy `setup()`, `main()`, `cleanup()`, `failed()`, and `timeout()` hooks are retired.
+Host code owns transaction rollback (`sn.db.transaction`), execution deadlines, and concurrency slots.
+Use `pcall()` inside your flow function to catch and handle structured capability errors (`err.code`, `err.message`, `err.retryable`).
 
-- Normal execution: `setup()` -> `main()` -> `cleanup()`.
-- Error execution: `setup()` -> `main()` (error occurs) -> `failed(err)` -> `cleanup()`.
+### The Data-Only `ctx` Table
 
-**Important notes:**
+`ctx` carries invocation data only. It never exposes capabilities or secrets (all capabilities live under `sn.*`).
 
-- The `main(params)` function receives a params table containing trigger data. More context is available through the `ctx` global.
-- There is no `flow = {}` metadata table. Flow metadata is auto-discovered from the file's triggers and the kit manifest.
-- The `ctx` global is available in `setup`, `main`, `cleanup`, `failed`, and `timeout`.
-- Snippets later in this guide may omit `setup()` / `cleanup()` for brevity. Registration still requires those three hooks.
-
-### The ctx Global
-
-The `ctx` global provides access to execution context, logging, secrets, state, and trigger information.
-
-| Function/Field | Description |
-|---------------|-------------|
-| `ctx.log(level, message)` | Write a log entry. Level is one of: `"debug"`, `"info"`, `"warn"`, `"error"`. |
-| `ctx.get(key)` | Reserved for future use. Currently a stub that always returns `nil`. |
-| `ctx.set(key, value)` | Reserved for future use. Currently a no-op stub. |
-| `ctx.secret(name)` | Retrieve a secret from the vault by name. |
-| `ctx.execution_id` | The unique ID of this execution (string). |
-| `ctx.trigger_type` | How this execution was triggered: `"manual"`, `"cron"`, `"webhook"`, `"event"`, `"form"`. |
-| `ctx.params` | Trigger data table (same data as the `params` argument to `main(params)`). |
-| `ctx.req` | HTTP request metadata (available for webhook and manual triggers). |
-| `ctx.fm` | Form data table (populated when triggered by a form submission). |
+| Field | Type | Description |
+|-------|------|-------------|
+| `ctx.id` | string | Unique invocation ID |
+| `ctx.flow` | string | Canonical flow ID (`ns-kit:flow`) |
+| `ctx.kit` | string | Owning kit name (`ns.kit`) |
+| `ctx.input` | table | Normalized JSON input from manual calls, triggers, or form submissions |
+| `ctx.trigger` | table | Trigger metadata (`type`, `name`, `id`) |
+| `ctx.meta` | table | Request metadata (`request_id`, `started_at`, `attempt`) |
 
 ### Basic Flow Example
 
 ```lua
 -- acme.billing/fl/process-payment.lua
+return function(ctx)
+  sn.log.info("Payment flow starting")
 
-function setup()
-  ctx.log("info", "Payment flow starting")
-end
+  local invoice_id = ctx.input.invoice_id
 
-function main(params)
-  -- Access trigger parameters
-  local invoice_id = params.invoice_id
-
-  -- Access secrets from the vault
-  local stripe_key = ctx.secret("stripe_api_key")
-
-  -- Load a kit connector with require("cn/...")
-  local stripe = require("cn/stripe")
-  local resp = stripe.exec({
-    method = "POST",
-    path = "/charges",
-    data = { amount = 1000, source = "tok_visa" }
-  })
-
-  -- Store data in the kit's database
-  sn.db.exec(
-    "INSERT INTO payments (id, invoice_id, amount, status) VALUES (?, ?, ?, ?)",
-    { "pay_123", invoice_id, 1000, "completed" }
-  )
-
-  -- Emit an event for other flows to react to
-  sentinel.emit("payment.completed", {
-    invoice_id = invoice_id,
-    amount = 1000
-  })
-
-  ctx.log("info", "Payment processed successfully")
-end
-
-function cleanup()
-  ctx.log("debug", "Payment flow cleanup complete")
-end
-
-function failed(err)
-  ctx.log("error", "Payment failed: " .. err)
-end
-```
-
-### Trigger Definitions
-
-Triggers define how a flow is automatically invoked. They are declared as a top-level `triggers` table in the Lua file, outside of any function.
-
-**Cron trigger** -- Execute on a schedule:
-
-```lua
-triggers = {
-  cron("0 1 * * *", { tz = "UTC" })  -- Daily at 1:00 AM UTC
-}
-
-function main(params)
-  ctx.log("info", "Daily billing summary running")
-  -- Your scheduled logic here
-end
-```
-
-The cron expression follows standard 5-field cron syntax: `minute hour day-of-month month day-of-week`. The optional `tz` parameter sets the timezone (default: UTC).
-
-**Webhook trigger** -- Execute when an HTTP request arrives:
-
-```lua
-triggers = {
-  webhook("/stripe-events", {
-    auth = "hmac",              -- "none" | "hmac" | "bearer" | "header"
-    key = "stripe_webhook_secret", -- Vault secret name (hmac/bearer/header)
-    alg = "sha256",             -- HMAC algorithm
-    sig_hdr = "Stripe-Signature", -- HMAC signature header
-    hdr = "X-Telegram-Bot-Api-Secret-Token" -- shared-secret header (auth="header")
-  })
-}
-
-function main(params)
-  -- Webhook payload is available via params
-  ctx.log("info", "Webhook event received: " .. ctx.trigger_type)
-  -- params contain the parsed webhook body
-end
-```
-
-Webhook URLs are constructed as:
-- Global: `/wh/{webhook-path}` (for example `/wh/stripe-events`).
-- Kit-scoped: `/kt/{ns}/{name}/wh/{webhook-path}` (for example `/kt/acme/billing/wh/stripe-events`).
-
-**Event trigger** -- Execute when an internal event is emitted:
-
-```lua
-triggers = {
-  event("payment.*"),        -- Wildcard: any event starting with "payment."
-  event("invoice.created")   -- Specific event name
-}
-
-function main(params)
-  ctx.log("info", "Event triggered: " .. ctx.trigger_type)
-  -- Handle the event
-end
-```
-
-Events are emitted from Lua flows through `sentinel.emit("event.name", data)`. A flow can listen for multiple events by declaring multiple `event()` entries in its triggers table.
-
-**Form trigger** -- Execute when a form is submitted:
-
-```lua
-triggers = {
-  event("kf.acme.billing.payment")  -- Form submission event
-}
-
-function main(params)
-  -- Form data is nested on dots in the stub (default kf.{ns}.{name}.{filename})
-  local invoice_id = ctx.fm.kf.acme.billing.payment.invoice_id
-  local amount = ctx.fm.kf.acme.billing.payment.amount
-
-  ctx.log("info", "Processing form submission for invoice " .. invoice_id)
-end
-```
-
-Form submission events follow the pattern `kf.{namespace}.{name}.{filename}` when `stub` is omitted. Dots in the stub become nested tables on `ctx.fm` (for example `ctx.fm.kf.acme.billing.payment`).
-
----
-
-## Connectors (cn/)
-
-Connectors are Lua scripts that encapsulate integration with an external service. They provide a reusable, standardized interface that flows call to interact with APIs, databases, or other systems.
-
-### How Connectors Work
-
-When a flow runs, kit connectors in `cn/` are loaded with `require("cn/...")` relative to the kit directory. For example `require("cn/stripe")` loads `acme.billing/cn/stripe.lua`. Kit connectors are not auto-registered on `sn.cn` from the kit path.
-
-Built-in harness connectors live under `sn.cn.sn.*`:
-
-- `sn.cn.sn.http.exec`
-- `sn.cn.sn.smtp.exec`
-- `sn.cn.sn.file.exec`
-
-### Example Connector
-
-```lua
--- acme.billing/cn/stripe.lua
-local connector = {}
-
-function connector.exec(config)
-  local method = config.method or "GET"
-  local path = config.path or "/"
-  local data = config.data
-
-  -- Retrieve the API key from the vault
-  local api_key = ctx.secret("stripe_api_key")
-
-  local headers = {
-    Authorization = "Bearer " .. api_key,
-    ["Content-Type"] = "application/json"
-  }
-
-  local url = "https://api.stripe.com/v1" .. path
-
-  if method == "GET" then
-    return sn.http.get(url, { headers = headers })
-  elseif method == "POST" then
-    return sn.http.post(url, sn.json.enc(data), { headers = headers })
-  elseif method == "DELETE" then
-    return sn.http.del(url, { headers = headers })
-  end
-end
-
-return connector
-```
-
-### Using Connectors in Flows
-
-Kit connectors are called after `require("cn/...")`. Built-ins use `sn.cn.sn.*`:
-
-```lua
--- In a flow
-function main(params)
-  local stripe = require("cn/stripe")
-  local resp = stripe.exec({
-    method = "POST",
-    path = "/charges",
-    data = { amount = 1000, currency = "usd", source = "tok_visa" }
+  -- Load a kit library from lib/stripe.lua
+  local stripe = require("stripe")
+  local resp = stripe.charge({
+    amount = 1000,
+    currency = "usd",
+    source = ctx.input.source,
   })
 
   if resp.status ~= 200 then
-    ctx.log("error", "Stripe error: " .. resp.body)
-    return
+    sn.log.error("Payment failed with HTTP " .. tostring(resp.status))
+    return { ok = false, status = resp.status }
   end
 
-  local charge = sn.json.dec(resp.body)
-  ctx.log("info", "Charge created: " .. charge.id)
+  -- Store data in the kit's SQLite database (positional varargs)
+  sn.db.exec(
+    "INSERT INTO payments (id, invoice_id, amount, status) VALUES (?, ?, ?, ?)",
+    "pay_" .. sn.crypto.random_bytes(8), invoice_id, 1000, "completed"
+  )
+
+  -- Emit a validated kf.* event for other flows to react to
+  sn.event.emit("kf.acme.billing.payment_completed", {
+    invoice_id = invoice_id,
+    amount = 1000,
+  })
+
+  sn.log.info("Payment processed successfully")
+  return { ok = true, invoice_id = invoice_id }
 end
 ```
 
-### Connector Best Practices
+### Declarative Sidecars (`fl/<name>.yaml`)
 
-- Keep connectors focused on a single external service.
-- Handle authentication inside the connector (using `ctx.secret()`) so flows do not need to manage API keys.
-- Return structured responses that flows can easily work with.
-- Log errors inside the connector for debugging, but also propagate them to the calling flow.
+Manual flows need zero sidecar files. To declare triggers (`cron`, `webhook`, `event`), limits, input schemas, or required capabilities, place a `fl/<name>.yaml` sidecar beside `fl/<name>.lua`. NDX Sentinel executes zero Lua instructions during discovery, validation, trigger sync, and reload.
+
+**Cron trigger** -- Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`):
+
+```yaml
+# acme.billing/fl/daily-summary.yaml
+name: daily-summary
+triggers:
+  - cron: "0 1 * * *"
+limits:
+  timeout: 15s
+requires:
+  - db
+```
+
+**Webhook trigger** -- Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
+
+```yaml
+# acme.billing/fl/stripe-events.yaml
+name: stripe-events
+triggers:
+  - webhook: "/stripe-events"
+requires:
+  - db
+  - event
+```
+
+**Event trigger** -- Execute when an internal `kf.*` event or form submission fires:
+
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - type: event
+    topic: kf.acme.billing.payment
+requires:
+  - db
+```
+
+```lua
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  local data = ctx.input or {}
+  sn.log.info("Processing form/event for invoice " .. tostring(data.invoice_id))
+  return { ok = true }
+end
+```
+
+Form submission events follow the pattern `kf.{namespace}.{name}.{filename}` when `stub` is omitted, and submitted fields arrive directly in `ctx.input`.
 
 ---
 
-## Modules (md/)
+## Libraries (`lib/` and `shared/`)
 
-Modules are reusable Lua code libraries that provide shared functionality across multiple flows within a kit. Unlike connectors (which integrate with external services), modules contain internal business logic, data transformations, validation rules, and utility functions.
+Reusable Lua libraries live in `<kit>/lib/*.lua` (loaded with `require("<name>")`) and project-wide `<sre>/shared/*.lua` (loaded with `require("shared.<name>")`).
+Legacy `cn/` connector directories and `md/` module directories are retired; place both external service wrappers and shared business logic in `lib/` or `shared/`.
 
-### How Modules Work
+NDX Sentinel compiles all flows and libraries once per immutable catalog generation into shared `*lua.FunctionProto` values; each invocation receives a fresh `LState` and its own module export table.
 
-Kit modules in `md/` are loaded with `require("md/...")` relative to the kit directory. For example `require("md/invoice")` loads `acme.billing/md/invoice.lua`. Kit modules are not auto-registered on `sn.md` from the kit path. A module must return a table containing its public functions.
+### Example Service Library (`lib/stripe.lua`)
 
-Built-in harness modules live under `sn.md.sn.*`:
-
-- `sn.md.sn.transform`
-- `sn.md.sn.validate`
-
-### Example Module
+Always authenticate outbound HTTP calls with opaque `sn.secret.ref(...)` handles (plaintext secrets never enter Lua memory, and `sn.http` enforces a default-deny egress allowlist):
 
 ```lua
--- acme.billing/md/invoice.lua
-local invoice_module = {}
+-- acme.billing/lib/stripe.lua
+local stripe = {}
 
-function invoice_module.create(amount, customer_id)
-  ctx.log("info", "Creating invoice for customer: " .. customer_id)
+function stripe.charge(payload)
+  return sn.http.post("https://api.stripe.com/v1/charges", {
+    auth = sn.secret.ref("stripe_api_key"),
+    headers = { ["Content-Type"] = "application/json" },
+    body = sn.json.encode(payload),
+  })
+end
 
-  local invoice_id = "inv_" .. sn.crypto.random_bytes(16)
+return stripe
+```
+
+### Example Domain Library (`lib/invoice.lua`)
+
+```lua
+-- acme.billing/lib/invoice.lua
+local invoice = {}
+
+function invoice.create(amount, customer_id)
+  sn.log.info("Creating invoice for customer: " .. tostring(customer_id))
+
+  local invoice_id = "inv_" .. sn.crypto.random_bytes(8)
 
   sn.db.exec(
     "INSERT INTO invoices (id, amount, customer_id, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    { invoice_id, amount, customer_id, "draft", os.time() }
+    invoice_id, amount, customer_id, "draft", sn.clock.now()
   )
 
   return invoice_id
 end
 
-function invoice_module.finalize(invoice_id)
+function invoice.finalize(invoice_id)
   sn.db.exec(
     "UPDATE invoices SET status = ? WHERE id = ?",
-    { "finalized", invoice_id }
+    "finalized", invoice_id
   )
 
-  sentinel.emit("invoice.finalized", { invoice_id = invoice_id })
+  sn.event.emit("kf.acme.billing.invoice_finalized", { invoice_id = invoice_id })
 end
 
-function invoice_module.get(invoice_id)
-  return sn.db.query_one(
+function invoice.get(invoice_id)
+  return sn.db.one(
     "SELECT * FROM invoices WHERE id = ?",
-    { invoice_id }
+    invoice_id
   )
 end
 
-return invoice_module
+return invoice
 ```
 
-### Using Modules in Flows
-
-Kit modules are accessed after `require("md/...")`. Built-ins use `sn.md.sn.*`:
+### Using Libraries in Flows
 
 ```lua
--- In a flow
-function main(params)
-  local invoice = require("md/invoice")
+-- acme.billing/fl/create-invoice.lua
+return function(ctx)
+  local invoice = require("invoice")
 
-  local inv_id = invoice.create(9999, "cust_123")
+  local inv_id = invoice.create(ctx.input.amount or 9999, ctx.input.customer_id)
   invoice.finalize(inv_id)
 
   local inv = invoice.get(inv_id)
-  ctx.log("info", "Invoice amount: " .. inv.amount)
+  sn.log.info("Invoice amount: " .. tostring(inv.amount))
+  return { ok = true, invoice = inv }
 end
 ```
 
@@ -798,8 +664,7 @@ name: Payment Form
 # Required. Human-readable name displayed at the top of the form.
 
 # stub: omit to default to kf.{ns}.{name}.{filename} (payment.yaml → kf.acme.billing.payment).
-# Dots nest on ctx.fm: ctx.fm.kf.acme.billing.payment
-# Event name and URL path use that stub.
+# Submitted form fields arrive in ctx.input for flows subscribed to that event topic.
 
 description: Submit payment for an invoice
 # Optional. Explanatory text displayed below the form title.
@@ -913,21 +778,25 @@ When a form is submitted, the harness automatically emits an event:
 - Event name: the form stub. Empty stub becomes `kf.{namespace}.{name}.{filename}`.
 - Example: Submitting `fm/payment.yaml` in `acme.billing` emits `kf.acme.billing.payment`.
 
-Any flow that listens for this event is triggered with the form data nested on `ctx.fm`:
+Any flow subscribing to this topic in `fl/<name>.yaml` receives the submitted form fields in `ctx.input`:
+
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - event: "kf.acme.billing.payment"
+```
 
 ```lua
-triggers = {
-  event("kf.acme.billing.payment")
-}
-
-function main(params)
-  local data = ctx.fm.kf.acme.billing.payment
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  local data = ctx.input or {}
   local invoice_id = data.invoice_id
   local amount = data.amount
   local email = data.email
 
-  ctx.log("info", "Processing payment for " .. invoice_id)
-  -- Business logic here
+  sn.log.info("Processing payment for " .. tostring(invoice_id))
+  return { ok = true, invoice_id = invoice_id }
 end
 ```
 
@@ -1091,6 +960,8 @@ tables:
 
 ### Database Access in Lua
 
+`sn.db` takes positional varargs (not an array wrapper) and uses `sn.db.one` for single-row queries:
+
 ```lua
 -- Create tables (alternative to dd/schema.yaml)
 sn.db.exec("CREATE TABLE IF NOT EXISTS invoices (id TEXT, amount REAL, status TEXT)")
@@ -1098,41 +969,41 @@ sn.db.exec("CREATE TABLE IF NOT EXISTS invoices (id TEXT, amount REAL, status TE
 -- Insert
 sn.db.exec(
   "INSERT INTO invoices (id, amount, status) VALUES (?, ?, ?)",
-  { "inv_001", 99.99, "draft" }
+  "inv_001", 99.99, "draft"
 )
 
 -- Query multiple rows
 local invoices = sn.db.query(
   "SELECT * FROM invoices WHERE status = ?",
-  { "draft" }
+  "draft"
 )
 for _, inv in ipairs(invoices) do
-  ctx.log("info", "Invoice: " .. inv.id .. " Amount: " .. inv.amount)
+  sn.log.info("Invoice: " .. tostring(inv.id) .. " Amount: " .. tostring(inv.amount))
 end
 
 -- Query single row
-local invoice = sn.db.query_one(
+local invoice = sn.db.one(
   "SELECT * FROM invoices WHERE id = ?",
-  { "inv_001" }
+  "inv_001"
 )
 
 -- Update
 sn.db.exec(
   "UPDATE invoices SET status = ? WHERE id = ?",
-  { "paid", "inv_001" }
+  "paid", "inv_001"
 )
 
 -- Delete
 sn.db.exec(
   "DELETE FROM invoices WHERE status = ? AND created_at < ?",
-  { "draft", "2026-01-01" }
+  "draft", "2026-01-01"
 )
 
 -- Transaction (multiple operations that succeed or fail together)
 sn.db.transaction(function()
-  sn.db.exec("UPDATE invoices SET status = ? WHERE id = ?", { "paid", "inv_001" })
+  sn.db.exec("UPDATE invoices SET status = ? WHERE id = ?", "paid", "inv_001")
   sn.db.exec("INSERT INTO payments (id, invoice_id, amount) VALUES (?, ?, ?)",
-    { "pay_001", "inv_001", 99.99 })
+    "pay_001", "inv_001", 99.99)
 end)
 ```
 
@@ -1364,7 +1235,7 @@ assets:
 -- Get a single entry by slug
 local entry, err = sn.cms.get("hello-world")
 if err then
-  ctx.log("error", "Content not found: " .. err)
+  sn.log.error("Content not found: " .. tostring(err))
   return
 end
 
@@ -1392,15 +1263,15 @@ Content is also available through HTTP:
 
 ```lua
 -- acme.blog/fl/post.lua
-function main(params)
-  local slug = params and params.slug or ""
+return function(ctx)
+  local slug = (ctx.input and ctx.input.slug) or ""
   if slug == "" then
     return { ok = false, error = "slug required" }
   end
 
   local entry, err = sn.cms.get(slug)
   if err then
-    ctx.log("info", "Post not found: " .. slug)
+    sn.log.info("Post not found: " .. slug)
     return { ok = true }  -- post is nil in template
   end
 
@@ -1676,10 +1547,10 @@ If your kit needs to expose functionality through multiple interfaces (CLI, REST
 3. **Version semantically**: Follow semver in `kit.yaml` and bump versions on every meaningful change.
 4. **Isolate databases**: Use kit-scoped databases. Import explicitly when cross-kit access is needed.
 5. **Handle errors gracefully**: Use `pcall()` for risky operations and always implement the `failed(err)` callback.
-6. **Log important events**: Use `ctx.log()` at appropriate levels for debugging and operational visibility.
+6. **Log important events**: Use `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`) at appropriate levels for debugging and operational visibility.
 7. **Test flows thoroughly**: Write `_test.lua` files for all critical business logic.
 8. **Validate user input**: Examine form data and webhook payloads before you process them.
 9. **Use transactions**: Wrap multi-step database operations in `sn.db.transaction()`.
 10. **Keep connectors focused**: One connector per external service, with authentication handled internally.
 11. **Keep kits small and focused**: Give each kit one purpose. Combine kits for complex systems.
-12. **Protect secrets**: Always use `ctx.secret()` to retrieve sensitive values. Never hardcode credentials.
+12. **Protect secrets**: Always use opaque `sn.secret.ref()` handles with allowlisted `sn.http` or `sn.mail` destinations. Never hardcode credentials.
