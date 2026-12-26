@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-24T05:28:18Z"
+  at: "2026-12-26T15:07:35Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -526,7 +526,7 @@ Production controls include more than bearer tokens and TLS. See [Security readi
 2. **Encryption at rest** -- AES-256-GCM for the vault. SQLCipher for the state database is **opt-in** (`state.encrypt_db`, default false).
 3. **Transport** -- Native TLS or a reverse proxy (Caddy/nginx).
 4. **Execution policy** -- `.sentinel/execution-policy.json` and `sentinel approvals grant` for restricted native actions.
-5. **FS Control** -- rooted filesystem access through `ctx.fs`.
+5. **Workspace confinement & FS Control** -- rooted, symlink-safe filesystem access through `sn.fs.*` (`internal/fsroot`).
 6. **Occupy lease** -- production flow start requires a live license lease. Health (`/hl`) still answers.
 
 See [Configuration Guide: Security](/configuration-guide#security-configuration) and [Edge Deployment](/edge-deployment) for TLS.
@@ -719,7 +719,7 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Release builds substitute the git tag. There is no build-date suffix.
 ```
 
-On Windows, the binary is `sentinel.exe`. All subsequent examples use `sentinel` -- substitute `sentinel.exe` on Windows.
+Native Windows builds are retired; on Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
 
 #### 2. Initialize a New Project
 
@@ -837,37 +837,16 @@ Create `acme.main/fl/hello.lua` with the following content:
 
 ```lua
 -- hello.lua: A simple greeting flow
--- This flow demonstrates the basic lifecycle functions.
+-- Every flow returns one function that receives a data-only ctx table.
 
-function setup()
-    -- setup() runs first. Use it for initialization.
-    -- It is optional -- you can omit it entirely.
-    ctx.log("info", "Setting up hello flow")
-end
+return function(ctx)
+    sn.log.info("Hello from Sentinel!")
 
-function main(params)
-    -- main(params) is where your logic lives.
-    -- The ctx global provides logging, secrets, execution metadata, and more.
-    -- The params argument is a Lua table containing trigger data passed to this execution.
-    ctx.log("info", "Hello from Sentinel!")
-
-    -- Access trigger parameters (passed as the params argument to main)
-    local name = (params and params.name) or "World"
+    -- Access input parameters from ctx.input
+    local name = (ctx.input and ctx.input.name) or "World"
 
     -- Return a value -- it will be serialized to JSON and stored with the execution
-    return { message = "Hello, " .. name .. "!", timestamp = sn.time.now() }
-end
-
-function cleanup()
-    -- cleanup() runs after main() completes, whether it succeeded or failed.
-    -- Use it to release resources, close connections, etc.
-    ctx.log("info", "Cleaning up hello flow")
-end
-
-function failed(err)
-    -- failed(err) runs ONLY if main() throws an error.
-    -- Use it for error-specific handling (alerts, rollback, etc.).
-    ctx.log("error", "Hello flow failed: " .. err)
+    return { message = "Hello, " .. name .. "!", timestamp = sn.clock.now() }
 end
 ```
 
@@ -929,40 +908,26 @@ Now that you have a running instance, let us explore each concept in detail.
 
 #### Flows
 
-A flow is an executable Lua script that performs work. Flows are the fundamental unit of logic in Sentinel.
+A flow is an executable Lua script under `fl/<name>.lua` that returns one function (`return function(ctx) ... end`). Flows are the fundamental unit of logic in Sentinel across both Server and Companion.
 
-**Lifecycle functions:**
+Optional declarative `fl/<name>.yaml` sidecars declare triggers (`cron`, `event`, `webhook`), execution limits, input schemas, and required capabilities so discovery, listing, validation, and reload execute zero Lua instructions. Legacy `setup()`, `main()`, and `cleanup()` hooks are retired; host code manages transaction rollback (`sn.db.transaction`), deadlines, and concurrency slots.
 
-Registration requires `setup`, `main`, and `cleanup`. `failed` and `timeout` are optional:
+**The data-only `ctx` table:**
 
-| Function | When It Runs | Required? | Typical Use |
-|----------|-------------|-----------|-------------|
-| `setup()` | First, before main | Yes | Initialize state, validate preconditions, acquire resources |
-| `main()` | After setup | Yes | Core business logic |
-| `cleanup()` | Last, after success or failure | Yes | Release resources, send completion notifications |
-| `failed(err)` | If setup or main errors | No | Error alerting, rollback, incident logging |
-| `timeout()` | If the execution deadline is reached | No | Deadline-specific cleanup |
-
-The execution order is: `setup()` then `main()` then `cleanup()`. If setup or main throws an error, `failed(err)` runs before `cleanup()`.
-
-**The `ctx` global:**
-
-Inside every flow, you have access to the `ctx` global object. It provides:
+Every flow function receives a data-only `ctx` table (it never exposes capabilities or secrets):
 
 ```lua
-ctx.log(level, message)     -- Log a message ("info", "warn", "error", "debug")
-ctx.get(key)                -- Reserved (not yet wired — always returns nil)
-ctx.set(key, value)         -- Reserved (not yet wired — no-op)
-ctx.secret(name)            -- Retrieve an encrypted secret from the vault
-ctx.params                  -- Parsed request fields (webhook/manual triggers)
-ctx.req                     -- HTTP request metadata (webhook/manual triggers)
-ctx.execution_id            -- The unique ID of this execution
-ctx.trigger_type            -- How this flow was triggered ("manual", "cron", "webhook", etc.)
+ctx.id        -- Unique invocation ID
+ctx.flow      -- Canonical flow ID (for example "acme-main:hello")
+ctx.kit       -- Owning kit name (for example "acme.main")
+ctx.input     -- Normalized JSON input from manual calls, triggers, or form submissions
+ctx.trigger   -- Trigger metadata ({ type, name, id })
+ctx.meta      -- Request metadata ({ request_id, started_at, attempt })
 ```
 
 **Sandbox restrictions:**
 
-Flows run in a sandboxed Lua VM. The `os` library is not loaded. You cannot spawn processes. Filesystem access goes through `ctx.fs` and is subject to FS Control (rooted paths, approvals). Other external interaction goes through `sn.*` APIs. See [Security readiness](/security-readiness).
+Flows run in a fresh, allowlisted sandboxed Lua VM per invocation (`LState` is never pooled across calls). `os`, `io`, `debug`, `load`, `loadstring`, `loadfile`, and `dofile` are removed. Filesystem access goes through `sn.fs.*` (`internal/fsroot` confined kit read-only + workspace read-write). External interactions go through the single `sn.*` capability namespace. See [Lua API Reference](/lua-api) and [Security readiness](/security-readiness).
 
 **Auto-discovery:**
 
@@ -1073,11 +1038,11 @@ queued --> running --> completed
 - **Status** -- `queued`, `running`, `completed`, or `failed`.
 - **Start time** and **end time**.
 - **Trigger type** -- what caused the execution (manual, cron, webhook, event, form).
-- **Logs** -- all `ctx.log()` output, stored and streamable through SSE.
-- **Return value** -- whatever `main()` returned, serialized to JSON.
+- **Logs** -- all `sn.log.*` output, stored and streamable through SSE.
+- **Return value** -- whatever the flow function returned, serialized to JSON.
 - **Error** -- if failed, the error message.
 
-Executions are stored in the SQLite state database at `.sentinel/state.db` and are queryable through the API.
+Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable operations in `.sentinel/control.db`) and are queryable through the API.
 
 #### Secrets
 
@@ -1099,13 +1064,14 @@ curl -X POST http://localhost:8080/sc/stripe_api_key \
 
 **Using secrets in flows:**
 
+`sn.secret.ref(name)` returns an opaque, destination-bound credential handle. Plaintext secrets never enter Lua memory; only host transports (`sn.http` and `sn.mail`) resolve the handle after verifying an operator-allowlisted origin:
+
 ```lua
-function main(params)
-    local api_key = ctx.secret("stripe_api_key")
-    -- Use the key for API calls
+return function(ctx)
     local resp = sn.http.post("https://api.stripe.com/v1/charges", {
-        headers = { Authorization = "Bearer " .. api_key },
-        body = sn.json.enc({ amount = 2000, currency = "usd" })
+        auth = sn.secret.ref("stripe_api_key"),
+        headers = { ["Content-Type"] = "application/json" },
+        body = sn.json.encode({ amount = 2000, currency = "usd" })
     })
     return { status = resp.status }
 end
@@ -1113,22 +1079,23 @@ end
 
 #### The Lua API
 
-Inside flows, you have access to a rich set of APIs through the `ctx` and `sn` global namespaces:
+Inside flows, `ctx` carries invocation data only and `sn.*` is the single portable capability namespace across Server and Companion:
 
 | Namespace | Purpose | Examples |
 |-----------|---------|---------|
-| `ctx.*` | Execution context | `ctx.log()`, `ctx.secret()`, `ctx.params`, `ctx.req`, `ctx.execution_id` |
-| `sn.http.*` | HTTP client | `sn.http.get(url, opts)`, `sn.http.post(url, opts)`, `sn.http.put()`, `sn.http.delete()` |
-| `sn.ws.*` | WebSocket bus | `sn.ws.broadcast(channel, data)`, `sn.ws.send(client, data)` |
-| `sn.db.*` | Kit-scoped SQLite | `sn.db.query(sql, params)`, `sn.db.exec(sql, params)` |
-| `sn.json.*` | JSON encoding/decoding | `sn.json.enc(table)`, `sn.json.dec(string)` |
-| `sn.crypto.*` | Cryptography | `sn.crypto.hmac(alg, key, data)`, `sn.crypto.sha256(data)` |
-| `sn.time.*` | Time utilities | `sn.time.now()`, `sn.time.format()` |
-| `sn.cms.*` | CMS content access | `sn.cms.get(slug)`, `sn.cms.list(prefix?)` |
-| `sn.sleep(n)` | Pause execution | `sn.sleep(5)` -- sleep 5 seconds (max 300) |
-| `sn.md.*` | Built-in modules | AI helpers, session management, routing |
-| `sn.cn.*` | Built-in connectors | `sn.cn.sn.http.exec`, `sn.cn.sn.smtp.exec`, `sn.cn.sn.file.exec` |
-| `sentinel.emit()` | Event emission | `sentinel.emit("order.created", {id = 123})` |
+| `sn.log.*` | Bounded execution logging | `sn.log.info(msg)`, `sn.log.warn(msg)`, `sn.log.error(msg)`, `sn.log.debug(msg)` |
+| `sn.http.*` | Default-deny HTTP client | `sn.http.get(url, opts)`, `sn.http.post(url, opts)`, `sn.http.put()`, `sn.http.delete()` |
+| `sn.secret.*` | Opaque credential handles | `sn.secret.ref("api_token")` (resolved only by `sn.http` / `sn.mail`) |
+| `sn.db.*` | Kit SQLite + Server PG pools | `sn.db.query(sql, ...)`, `sn.db.exec(sql, ...)`, `sn.db.one(sql, ...)`, `sn.db.transaction(fn)`, `sn.db.open(name)` |
+| `sn.kv.*` | Kit SQLite key-value store | `sn.kv.get(key)`, `sn.kv.set(key, val, ttl)`, `sn.kv.increment(key, delta)` |
+| `sn.fs.*` | Confined kit/workspace FS | `sn.fs.read(path)`, `sn.fs.write(path, content)`, `sn.fs.list(path)` |
+| `sn.json.*` | Bounded JSON codec | `sn.json.encode(value)`, `sn.json.decode(text)`, `sn.json.null`, `sn.json.array(tbl)` |
+| `sn.base64.*` | Strict Base64 codec | `sn.base64.encode(text)`, `sn.base64.decode(text)` |
+| `sn.clock.*` | Clock & bounded sleep | `sn.clock.now()`, `sn.clock.unix()`, `sn.clock.unix_ms()`, `sn.clock.sleep(ms)` |
+| `sn.crypto.*` | Hashing & random bytes | `sn.crypto.sha256(text)`, `sn.crypto.hmac_sha256(key, msg)`, `sn.crypto.random_bytes(n)` |
+| `sn.event.*` | Validated event emission | `sn.event.emit("kf.acme.main.order", { id = 123 })` |
+| `sn.flow.*` | Isolated child flow calls | `sn.flow.call("child", input)` |
+| `sn.mail.*` | STARTTLS email delivery | `sn.mail.send(opts)` |
 
 See the [Lua API Reference](/lua-api) for complete documentation of every function.
 
@@ -1139,7 +1106,7 @@ Every code file in a kit automatically gets a paired `.md` file called a "skill 
 | Code File | Skill Twin |
 |-----------|-----------|
 | `fl/invoice.lua` | `fl/invoice.lua.md` |
-| `cn/stripe.lua` | `cn/stripe.lua.md` |
+| `lib/stripe.lua` | `lib/stripe.lua.md` |
 | `kit.yaml` | `kit.yaml.md` |
 | `fm/contact.yaml` | `fm/contact.yaml.md` |
 
@@ -1167,24 +1134,28 @@ repo-root/                          # Git repository root (where init runs)
     config.json                     #   - API port, log level, TLS settings
     vault.db                        #   - Encrypted secret storage (AES-256-GCM)
     state.db                        #   - Execution history, logs, audit trail
+    control.db                      #   - Control v2 durable operations & approvals ledger
     cms.db                          #   - Markdown parse cache (bbolt; see /sentinel-directory)
     certs/                          #   - TLS certificates (if configured)
     data/
       uploads/                      #   - Form file uploads
       acme.main.db                  #   - Per-kit SQLite ({ns}.{name}.db)
 
+  shared/                           # Optional cross-kit Lua libraries (require("shared.<name>"))
   acme.main/                        # A kit you create (none are installed by default)
     kit.yaml                        #   Kit manifest
     kit.yaml.md                     #   Skill twin for manifest
     fl/                             #   Flows directory
-      hello.lua                     #     Example flow
+      hello.lua                     #     Example flow returning function(ctx)
+      hello.yaml                    #     Optional declarative metadata and trigger sidecar
       hello.lua.md                  #     Skill twin for the flow
-    cn/                             #   Connectors directory (reusable service wrappers)
-    md/                             #   Modules directory (shared Lua libraries)
+    lib/                            #   Kit Lua libraries (require("<name>"))
+    test/                           #   Deterministic tests (*.yaml fixtures and *_test.lua units)
     fm/                             #   Forms directory (YAML form definitions)
     pg/                             #   Pages directory (web UI definitions)
     pb/                             #   Public assets (CSS, JS, images)
     tp/                             #   Go HTML templates
+    ct/                             #   Optional Markdown content for fcms
     dd/                             #   Data definitions (SQL schema)
 ```
 
@@ -1230,71 +1201,73 @@ This creates the `acme.billing/` directory with a `kit.yaml` manifest and the st
 
 #### Add a Cron-Triggered Flow
 
+Declare the schedule in `acme.main/fl/daily-report.yaml` (zero Lua runs during discovery):
+
+```yaml
+name: daily-report
+triggers:
+  - cron: "0 8 * * *"
+requires:
+  - db
+  - http
+```
+
 Create `acme.main/fl/daily-report.lua`:
 
 ```lua
-triggers = {
-    cron("0 8 * * *"),
-}
-
-function setup()
-end
-
-function main(params)
-    ctx.log("info", "Generating daily report...")
+return function(ctx)
+    sn.log.info("Generating daily report...")
 
     -- Query your kit database for today's data
-    local rows = sn.db.query("SELECT count(*) as total FROM orders WHERE date = ?", {sn.time.now()})
-    ctx.log("info", "Orders today: " .. rows[1].total)
+    local row = sn.db.one("SELECT count(*) as total FROM orders WHERE date = ?", sn.clock.now())
+    local total = (row and row.total) or 0
+    sn.log.info("Orders today: " .. tostring(total))
 
-    -- Send the report via HTTP
-    local token = ctx.secret("slack_webhook_url")
-    sn.http.post(token, {
-        body = sn.json.enc({
-            text = "Daily report: " .. rows[1].total .. " orders processed"
+    -- Send the report to an allowlisted HTTPS origin using an opaque secret handle
+    sn.http.post("https://hooks.example.com/daily-report", {
+        auth = sn.secret.ref("report_webhook_token"),
+        headers = { ["Content-Type"] = "application/json" },
+        body = sn.json.encode({
+            text = "Daily report: " .. tostring(total) .. " orders processed"
         })
     })
 
-    return { orders = rows[1].total }
-end
-
-function cleanup()
+    return { orders = total }
 end
 ```
 
-Cron expressions are 5-field (`Minute Hour Dom Month Dow`). The `triggers = {}` table is parsed at load time. Do not call `cron()` inside `setup()`.
+Cron expressions are 5-field (`Minute Hour Dom Month Dow`) declared in `fl/<name>.yaml`.
 
 #### Set Up a Webhook Receiver
+
+Declare the webhook route in `acme.main/fl/github-webhook.yaml`:
+
+```yaml
+name: github-webhook
+triggers:
+  - webhook: "/github"
+```
 
 Create `acme.main/fl/github-webhook.lua`:
 
 ```lua
-triggers = {
-    webhook("github"),
-}
+return function(ctx)
+    local input = ctx.input or {}
+    local event_type = input.event
+    local payload = input.payload
 
-function setup()
-end
+    sn.log.info("GitHub event received: " .. tostring(event_type or "unknown"))
 
-function main(params)
-    local event_type = params.event
-    local payload = params.payload and sn.json.dec(params.payload)
-
-    ctx.log("info", "GitHub event received: " .. (event_type or "unknown"))
-
-    if event_type == "push" then
-        ctx.log("info", "Push to " .. (payload.ref or "unknown branch"))
+    if event_type == "push" and payload then
+        sn.log.info("Push to " .. tostring(payload.ref or "unknown branch"))
         -- Trigger a deployment, send a notification, etc.
     end
 
     return { ok = true, event = event_type }
 end
-
-function cleanup()
-end
 ```
 
-Register the webhook endpoint and test it:
+Test the webhook endpoint locally:
 
 ```bash
 # Test locally
@@ -1326,29 +1299,34 @@ fields:
     required: false
 ```
 
-2. Create a flow that handles submissions in `acme.main/fl/feedback-handler.lua`:
+2. Bind an event trigger in `acme.main/fl/feedback-handler.yaml` and handle submissions in `acme.main/fl/feedback-handler.lua`:
+
+```yaml
+# acme.main/fl/feedback-handler.yaml
+name: feedback-handler
+triggers:
+  - event: "kf.acme.main.feedback"
+requires:
+  - db
+```
 
 ```lua
-function setup()
-end
+-- acme.main/fl/feedback-handler.lua
+return function(ctx)
+    local data = ctx.input or {}
+    local email = data.email
+    local rating = data.rating
+    local comments = data.comments
 
-function main(params)
-    local email = ctx.fm.kf.acme.main.feedback.email
-    local rating = ctx.fm.kf.acme.main.feedback.rating
-    local comments = ctx.fm.kf.acme.main.feedback.comments
-
-    ctx.log("info", "Feedback received from " .. (email or "unknown"))
+    sn.log.info("Feedback received from " .. tostring(email or "unknown"))
 
     -- Store in kit database
     sn.db.exec(
         "INSERT INTO feedback (email, rating, comments, created_at) VALUES (?, ?, ?, ?)",
-        {email, rating, comments, sn.time.now()}
+        email, rating, comments, sn.clock.now()
     )
 
     return { ok = true, message = "Thank you for your feedback!" }
-end
-
-function cleanup()
 end
 ```
 
@@ -1421,8 +1399,8 @@ Use this table to select the next guide for your task:
               |                   |                   |
          acme.main/         acme.billing/       acme.blog/
          kit.yaml            kit.yaml            kit.yaml
-         fl/ cn/ md/         fl/ cn/ md/         fl/ md/ pg/
-         fm/ pg/ pb/         fm/                 fm/ pb/
+         fl/ lib/ test/      fl/ lib/ test/      fl/ lib/ pg/
+         fm/ pg/ pb/         fm/                 fm/ ct/ pb/
 ```
 
 **1:1 deployment model:** One harness instance serves exactly one SRE. If you need to run multiple projects, run multiple harness instances on different ports. This keeps things simple, isolated, and easy to reason about.
@@ -2979,7 +2957,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/fm
 
 ### Secrets
 
-Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM encryption at rest). They are used to store API tokens, passwords, and other sensitive values that flows access through `ctx.secret("name")` in Lua.
+Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM encryption at rest). They store API tokens, passwords, and other sensitive values that flows reference via opaque destination-bound handles (`sn.secret.ref("name")`) in Lua; plaintext secret bytes never enter Lua memory.
 
 #### List Secrets
 
@@ -3036,7 +3014,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `name` | string | yes | Secret name (used in `ctx.secret("name")`) |
+| `name` | string | yes | Secret name (referenced via `sn.secret.ref("name")`) |
 | `value` | string | yes | Secret value (encrypted at rest) |
 | `description` | string | no | Human-readable description |
 | `tags` | array | no | Tags for organization |
@@ -3054,7 +3032,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 DELETE /sc/{name}
 ```
 
-Permanently deletes a secret from the vault. Any flow that calls `ctx.secret("name")` for this secret will fail after deletion.
+Permanently deletes a secret from the vault. Any flow that references `sn.secret.ref("name")` for this secret will fail (`secret.unavailable`) after deletion.
 
 **When to use:** Removing decommissioned credentials, cleaning up test secrets.
 
@@ -3097,7 +3075,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 **GET Response:**
 ```json
 {
-  "src": "function setup()\n  -- setup code\nend\n\nfunction main()\n  ctx.log(\"info\", \"Hello\")\nend",
+  "src": "return function(ctx)\n  sn.log.info(\"Hello\")\n  return { ok = true }\nend",
   "etag": "abc123def456"
 }
 ```
@@ -3107,7 +3085,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "src": "function setup()\nend\n\nfunction main()\n  ctx.log(\"info\", \"Updated\")\nend",
+    "src": "return function(ctx)\n  sn.log.info(\"Updated\")\n  return { ok = true }\nend",
     "etag": "abc123def456"
   }' \
   http://localhost:8080/src/sn.core-agent/fl/assistant.lua
@@ -3808,7 +3786,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ### PostgreSQL Connections
 
-Manage PostgreSQL connection pools. These pools are used by Lua flows through `ctx.pg("name")`.
+Manage PostgreSQL connection pools. These pools are opened in Server Lua flows through `sn.db.open("name")`.
 
 #### List PostgreSQL Connections
 
@@ -4345,9 +4323,68 @@ In that case preflight `OPTIONS` returns `204 No Content`. With the default unwi
 
 6. **Use the health endpoint for monitoring.** The `/hl` endpoint provides component-level health status. Use it as a Kubernetes liveness probe or in monitoring dashboards. A `status` of `"degraded"` indicates at least one component is unhealthy.
 
-7. **Store all credentials in the vault.** Never hardcode API tokens, passwords, or keys in flow source code. Use `POST /sc` to store them in the vault and access them through `ctx.secret("name")` in Lua.
+7. **Store all credentials in the vault.** Never hardcode API tokens, passwords, or keys in flow source code. Use `POST /sc` to store them in the vault and reference them via opaque `sn.secret.ref("name")` handles in Lua (`sn.http` / `sn.mail`).
 
 8. **Prefer multiplexed WebSocket for multi-channel clients.** For multiple channels, use the `/ws` endpoint with envelopes. Avoid separate `/ws/{channel}` connections for each channel.
+
+---
+
+### Control v2 API (`/v2/*`)
+
+Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** (`snlite`, `snlitedev`) expose the same authenticated Control v2 contract under `/v2/*`, backed by a durable SQLite intent-before-dispatch ledger (`.sentinel/control.db`, locked via sibling `.sentinel/control.db.lock`).
+
+#### Endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, and authenticated `principal`. |
+| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (`execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`, `approval.server_validation`). |
+| `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
+| `GET` | `/v2/health/ready` | Readiness probe verifying the durable ledger database is reachable (`{"ok": true}`). |
+| `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
+| `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
+| `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
+| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. |
+| `GET` | `/v2/executions/{id}` | Reads durable execution state and receipt by `execution_id`. |
+| `GET` | `/v2/executions/{id}/logs` | Returns structured execution logs (`level`, `msg`) for `execution_id`. |
+
+#### `POST /v2/operations` Request Schema
+
+Unknown JSON fields are rejected (`DisallowUnknownFields`).
+
+```json
+{
+  "operation_id": "op-20261224-001",
+  "kit": "acme.crm",
+  "flow": "sync-contact",
+  "input": { "email": "ada@example.com" },
+  "revision": "optional-pinned-git-sha",
+  "causation_id": "optional-parent-id",
+  "class": "C2",
+  "approval": {
+    "approval_id": "apr-001",
+    "operation_id": "op-20261224-001",
+    "intent_digest": "<sha256-hex>",
+    "approver": "ops-lead",
+    "channel": "control-ui",
+    "expires_unix": 1798300000,
+    "signature": "<hmac-sha256-hex>"
+  }
+}
+```
+
+#### Control v2 Error Codes
+
+| Code | Meaning |
+|------|---------|
+| `DENIED` | Unauthenticated principal, invalid/expired/replayed approval signature, or insufficient policy key (`< 32` bytes). |
+| `APPROVAL_REQUIRED` | Consequence class `C3` (or flow listed in `.sentinel/control.json`) called without a valid `approval` envelope. |
+| `INTENT_CONFLICT` | Reused `operation_id` with different intent (`kit`, `flow`, `input`, or `revision`), or mismatched approval digest/operation ID. |
+| `OUTCOME_UNCERTAIN` | Interrupted execution reopened after a crash; automatic redispatch is blocked. |
+| `STALE_AUTHORITY` | Ledger unavailable or pinned `revision` mismatch. |
+| `NOT_FOUND` | Unknown `operation_id` or `execution_id`. |
+| `INVALID_REQUEST` | Malformed JSON or unknown request field. |
+| `UNSUPPORTED` | Edition does not support the requested surface (for example, dynamic `/tr` writes on Companion return HTTP `501` with `UNSUPPORTED`). |
 
 # Lua API Reference
 
@@ -4695,7 +4732,7 @@ Keep secrets out of command arguments. Process listings can expose those argumen
 
 | Variable | Purpose | Default | Notes |
 |----------|---------|---------|-------|
-| `SENTINEL_VAULT_PASSPHRASE` | Passphrase for encrypting the vault database (AES-256-GCM). Required if the vault is encrypted. | (none) | Minimum 32 characters recommended. The vault stores all secrets accessed by `ctx.secret()` in Lua flows. |
+| `SENTINEL_VAULT_PASSPHRASE` | Passphrase for encrypting the vault database (AES-256-GCM). Required if the vault is encrypted. | (none) | Minimum 32 characters recommended. The vault stores all secrets referenced via opaque `sn.secret.ref()` handles in Lua flows. |
 | `SENTINEL_STATE_PASSPHRASE` | Passphrase for encrypting the state database (SQLCipher). Only used when `state.encrypt_db` is `true` in config. | (none) | If empty and `encrypt_db` is true, the vault passphrase is used as fallback. |
 | `SENTINEL_DATA_DIR` | Override the data directory path. | `.sentinel` | Normally set in `.sentinel/config.json`. The environment variable overrides the file value. |
 | `SENTINEL_PORT` | Override the API listen port. | `8080` | Equivalent to the `api.port` configuration field. |
@@ -5550,7 +5587,7 @@ Execute a flow immediately. This triggers the flow's `main()` function and retur
 
 ### Secrets Commands
 
-Sentinel includes a built-in encrypted vault for storing sensitive values like API keys, tokens, and passwords. Secrets stored in the vault are accessible from Lua flows through `ctx.secret("secret_name")`.
+Sentinel includes a built-in encrypted vault for storing sensitive values like API keys, tokens, and passwords. Secrets stored in the vault are referenced from Lua flows through opaque, destination-bound `sn.secret.ref("secret_name")` handles (plaintext never enters Lua memory).
 
 #### secret ls
 
@@ -5586,7 +5623,7 @@ Create a new secret or update an existing one.
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `name` | Yes | The secret name. Used to retrieve the value in Lua through `ctx.secret("name")`. |
+| `name` | Yes | The secret name. Referenced in Lua through `sn.secret.ref("name")`. |
 | `value` | No | The secret value. If omitted, the command prompts with masked input, or reads from stdin with `--stdin`. There is no `--interactive` flag. |
 
 **Flags:**
@@ -6260,9 +6297,12 @@ Secrets allow your flows to access sensitive values like API keys without hardco
 # Step 2: Verify the secret was stored
 ./sentinel sre secret ls -p my-project
 
-# Step 3: Use in a Lua flow
-# In your .lua file:
-#   local key = ctx.secret("stripe_api_key")
+# Step 3: Use in a Lua flow (opaque destination-bound handle)
+# In your fl/*.lua file:
+#   local resp = sn.http.post("https://api.stripe.com/v1/charges", {
+#     auth = sn.secret.ref("stripe_api_key"),
+#     body = sn.json.encode({ amount = 2000, currency = "usd" }),
+#   })
 
 # Step 4: Run the flow
 ./sentinel run acme.billing/charge -p my-project
@@ -6349,7 +6389,7 @@ curl -H "Authorization: Bearer <your-token>" https://localhost:8443/hl
 | `port already in use` | Another process is listening on the requested port. | Use a different `--port` value, or use `--force-reset` to kill the conflicting Sentinel process. |
 | `invalid flow ID` | The flow identifier does not match `{ns}.{name}/{flow}` or `{ns}-{name}:{flow}`. | Use the HTTP form `/fl/acme.billing/process-payment` or the colon form `acme-billing:process-payment`. |
 | `secret not found` | The requested secret does not exist in the vault. | Create it with `sentinel sre secret set`. |
-| `flow timeout` | The flow's `main()` function exceeded the execution timeout. | Increase `lua.execution_timeout` in `.sentinel/config.json` (default: 30 seconds). |
+| `flow timeout` | The flow invocation exceeded its execution timeout. | Increase `limits.timeout` in `fl/<name>.yaml` or `lua.execution_timeout` in `.sentinel/config.json` (default: 30 seconds). |
 | `debug mode is disabled in production builds` | A release build has `api.debug_mode: true` in config. | Set `api.debug_mode` to `false` and configure `api.tokens` with at least one authentication token. |
 | `api.tokens cannot be empty in production mode` | `api.debug_mode` is `false` but no tokens are configured. | Add at least one token to `api.tokens` in `.sentinel/config.json`, or set `api.debug_mode` to `true` for development. |
 
@@ -6696,7 +6736,7 @@ Controls the main HTTP API server that the harness exposes.
 
 ##### ip_filters -- Harness and wp-proxy CIDR rules
 
-Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `ctx.fs` uses a separate plane. It denies access until an FS Control policy grants access.
+Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `sn.fs.*` uses a separate rooted workspace confinement plane (`internal/fsroot`).
 
 Do not confuse `ip_filters` with `api.ip_whitelist` (debug-mode catch-all on the harness API).
 
@@ -7988,344 +8028,210 @@ config:
 
 ### Flows (fl/)
 
-Flows are the core business logic of a kit. Each `.lua` file in the `fl/` directory becomes a runnable flow, identified by its filename (without the `.lua` extension).
+Flows are the core business logic of a kit. Each `.lua` file in the `fl/` directory becomes a runnable flow, identified by its filename (without the `.lua` extension). Both NDX Sentinel Server and NDX Sentinel Companion execute the exact same flow contract.
 
-#### Flow Lifecycle
+#### Flow Contract
 
-Every flow follows a strict lifecycle. Registration requires `setup`, `main`, and `cleanup`. `failed` and `timeout` are optional:
+Every flow file under `fl/<name>.lua` returns one function that receives a data-only `ctx` table:
 
 ```lua
-function setup()
-  -- Called before main(). Use for initialization, resource allocation,
-  -- or pre-flight checks. Required.
-end
-
-function main(params)
-  -- The primary entry point. This is where your business logic goes.
-  -- Called after setup() completes successfully. Required.
-  --
-  -- The params table contains trigger data (webhook payload, cron metadata,
-  -- event data, etc.). The ctx global is also available here with logging,
-  -- secrets, execution metadata, and trigger information.
-end
-
-function cleanup()
-  -- Called last after main() (whether success or failure).
-  -- Use for releasing resources, closing connections, or final logging.
-  -- Required.
-end
-
-function failed(err)
-  -- Called when setup() or main() throws. Optional (auto no-op if omitted).
-  -- The err parameter contains the error message.
-  -- Use for error reporting, alerting, or rollback logic.
-end
-
-function timeout()
-  -- Optional. Called when execution hits the deadline.
+-- acme.billing/fl/hello.lua
+return function(ctx)
+  sn.log.info("running flow " .. ctx.flow)
+  return {
+    ok = true,
+    input = ctx.input,
+  }
 end
 ```
 
-**Execution order:**
+Legacy `setup()`, `main()`, `cleanup()`, `failed()`, and `timeout()` hooks are retired.
+Host code owns transaction rollback (`sn.db.transaction`), execution deadlines, and concurrency slots.
+Use `pcall()` inside your flow function to catch and handle structured capability errors (`err.code`, `err.message`, `err.retryable`).
 
-- Normal execution: `setup()` -> `main()` -> `cleanup()`.
-- Error execution: `setup()` -> `main()` (error occurs) -> `failed(err)` -> `cleanup()`.
+#### The Data-Only `ctx` Table
 
-**Important notes:**
+`ctx` carries invocation data only. It never exposes capabilities or secrets (all capabilities live under `sn.*`).
 
-- The `main(params)` function receives a params table containing trigger data. More context is available through the `ctx` global.
-- There is no `flow = {}` metadata table. Flow metadata is auto-discovered from the file's triggers and the kit manifest.
-- The `ctx` global is available in `setup`, `main`, `cleanup`, `failed`, and `timeout`.
-- Snippets later in this guide may omit `setup()` / `cleanup()` for brevity. Registration still requires those three hooks.
-
-#### The ctx Global
-
-The `ctx` global provides access to execution context, logging, secrets, state, and trigger information.
-
-| Function/Field | Description |
-|---------------|-------------|
-| `ctx.log(level, message)` | Write a log entry. Level is one of: `"debug"`, `"info"`, `"warn"`, `"error"`. |
-| `ctx.get(key)` | Reserved for future use. Currently a stub that always returns `nil`. |
-| `ctx.set(key, value)` | Reserved for future use. Currently a no-op stub. |
-| `ctx.secret(name)` | Retrieve a secret from the vault by name. |
-| `ctx.execution_id` | The unique ID of this execution (string). |
-| `ctx.trigger_type` | How this execution was triggered: `"manual"`, `"cron"`, `"webhook"`, `"event"`, `"form"`. |
-| `ctx.params` | Trigger data table (same data as the `params` argument to `main(params)`). |
-| `ctx.req` | HTTP request metadata (available for webhook and manual triggers). |
-| `ctx.fm` | Form data table (populated when triggered by a form submission). |
+| Field | Type | Description |
+|-------|------|-------------|
+| `ctx.id` | string | Unique invocation ID |
+| `ctx.flow` | string | Canonical flow ID (`ns-kit:flow`) |
+| `ctx.kit` | string | Owning kit name (`ns.kit`) |
+| `ctx.input` | table | Normalized JSON input from manual calls, triggers, or form submissions |
+| `ctx.trigger` | table | Trigger metadata (`type`, `name`, `id`) |
+| `ctx.meta` | table | Request metadata (`request_id`, `started_at`, `attempt`) |
 
 #### Basic Flow Example
 
 ```lua
 -- acme.billing/fl/process-payment.lua
+return function(ctx)
+  sn.log.info("Payment flow starting")
 
-function setup()
-  ctx.log("info", "Payment flow starting")
-end
+  local invoice_id = ctx.input.invoice_id
 
-function main(params)
-  -- Access trigger parameters
-  local invoice_id = params.invoice_id
-
-  -- Access secrets from the vault
-  local stripe_key = ctx.secret("stripe_api_key")
-
-  -- Load a kit connector with require("cn/...")
-  local stripe = require("cn/stripe")
-  local resp = stripe.exec({
-    method = "POST",
-    path = "/charges",
-    data = { amount = 1000, source = "tok_visa" }
-  })
-
-  -- Store data in the kit's database
-  sn.db.exec(
-    "INSERT INTO payments (id, invoice_id, amount, status) VALUES (?, ?, ?, ?)",
-    { "pay_123", invoice_id, 1000, "completed" }
-  )
-
-  -- Emit an event for other flows to react to
-  sentinel.emit("payment.completed", {
-    invoice_id = invoice_id,
-    amount = 1000
-  })
-
-  ctx.log("info", "Payment processed successfully")
-end
-
-function cleanup()
-  ctx.log("debug", "Payment flow cleanup complete")
-end
-
-function failed(err)
-  ctx.log("error", "Payment failed: " .. err)
-end
-```
-
-#### Trigger Definitions
-
-Triggers define how a flow is automatically invoked. They are declared as a top-level `triggers` table in the Lua file, outside of any function.
-
-**Cron trigger** -- Execute on a schedule:
-
-```lua
-triggers = {
-  cron("0 1 * * *", { tz = "UTC" })  -- Daily at 1:00 AM UTC
-}
-
-function main(params)
-  ctx.log("info", "Daily billing summary running")
-  -- Your scheduled logic here
-end
-```
-
-The cron expression follows standard 5-field cron syntax: `minute hour day-of-month month day-of-week`. The optional `tz` parameter sets the timezone (default: UTC).
-
-**Webhook trigger** -- Execute when an HTTP request arrives:
-
-```lua
-triggers = {
-  webhook("/stripe-events", {
-    auth = "hmac",              -- "none" | "hmac" | "bearer" | "header"
-    key = "stripe_webhook_secret", -- Vault secret name (hmac/bearer/header)
-    alg = "sha256",             -- HMAC algorithm
-    sig_hdr = "Stripe-Signature", -- HMAC signature header
-    hdr = "X-Telegram-Bot-Api-Secret-Token" -- shared-secret header (auth="header")
-  })
-}
-
-function main(params)
-  -- Webhook payload is available via params
-  ctx.log("info", "Webhook event received: " .. ctx.trigger_type)
-  -- params contain the parsed webhook body
-end
-```
-
-Webhook URLs are constructed as:
-- Global: `/wh/{webhook-path}` (for example `/wh/stripe-events`).
-- Kit-scoped: `/kt/{ns}/{name}/wh/{webhook-path}` (for example `/kt/acme/billing/wh/stripe-events`).
-
-**Event trigger** -- Execute when an internal event is emitted:
-
-```lua
-triggers = {
-  event("payment.*"),        -- Wildcard: any event starting with "payment."
-  event("invoice.created")   -- Specific event name
-}
-
-function main(params)
-  ctx.log("info", "Event triggered: " .. ctx.trigger_type)
-  -- Handle the event
-end
-```
-
-Events are emitted from Lua flows through `sentinel.emit("event.name", data)`. A flow can listen for multiple events by declaring multiple `event()` entries in its triggers table.
-
-**Form trigger** -- Execute when a form is submitted:
-
-```lua
-triggers = {
-  event("kf.acme.billing.payment")  -- Form submission event
-}
-
-function main(params)
-  -- Form data is nested on dots in the stub (default kf.{ns}.{name}.{filename})
-  local invoice_id = ctx.fm.kf.acme.billing.payment.invoice_id
-  local amount = ctx.fm.kf.acme.billing.payment.amount
-
-  ctx.log("info", "Processing form submission for invoice " .. invoice_id)
-end
-```
-
-Form submission events follow the pattern `kf.{namespace}.{name}.{filename}` when `stub` is omitted. Dots in the stub become nested tables on `ctx.fm` (for example `ctx.fm.kf.acme.billing.payment`).
-
----
-
-### Connectors (cn/)
-
-Connectors are Lua scripts that encapsulate integration with an external service. They provide a reusable, standardized interface that flows call to interact with APIs, databases, or other systems.
-
-#### How Connectors Work
-
-When a flow runs, kit connectors in `cn/` are loaded with `require("cn/...")` relative to the kit directory. For example `require("cn/stripe")` loads `acme.billing/cn/stripe.lua`. Kit connectors are not auto-registered on `sn.cn` from the kit path.
-
-Built-in harness connectors live under `sn.cn.sn.*`:
-
-- `sn.cn.sn.http.exec`
-- `sn.cn.sn.smtp.exec`
-- `sn.cn.sn.file.exec`
-
-#### Example Connector
-
-```lua
--- acme.billing/cn/stripe.lua
-local connector = {}
-
-function connector.exec(config)
-  local method = config.method or "GET"
-  local path = config.path or "/"
-  local data = config.data
-
-  -- Retrieve the API key from the vault
-  local api_key = ctx.secret("stripe_api_key")
-
-  local headers = {
-    Authorization = "Bearer " .. api_key,
-    ["Content-Type"] = "application/json"
-  }
-
-  local url = "https://api.stripe.com/v1" .. path
-
-  if method == "GET" then
-    return sn.http.get(url, { headers = headers })
-  elseif method == "POST" then
-    return sn.http.post(url, sn.json.enc(data), { headers = headers })
-  elseif method == "DELETE" then
-    return sn.http.del(url, { headers = headers })
-  end
-end
-
-return connector
-```
-
-#### Using Connectors in Flows
-
-Kit connectors are called after `require("cn/...")`. Built-ins use `sn.cn.sn.*`:
-
-```lua
--- In a flow
-function main(params)
-  local stripe = require("cn/stripe")
-  local resp = stripe.exec({
-    method = "POST",
-    path = "/charges",
-    data = { amount = 1000, currency = "usd", source = "tok_visa" }
+  -- Load a kit library from lib/stripe.lua
+  local stripe = require("stripe")
+  local resp = stripe.charge({
+    amount = 1000,
+    currency = "usd",
+    source = ctx.input.source,
   })
 
   if resp.status ~= 200 then
-    ctx.log("error", "Stripe error: " .. resp.body)
-    return
+    sn.log.error("Payment failed with HTTP " .. tostring(resp.status))
+    return { ok = false, status = resp.status }
   end
 
-  local charge = sn.json.dec(resp.body)
-  ctx.log("info", "Charge created: " .. charge.id)
+  -- Store data in the kit's SQLite database (positional varargs)
+  sn.db.exec(
+    "INSERT INTO payments (id, invoice_id, amount, status) VALUES (?, ?, ?, ?)",
+    "pay_" .. sn.crypto.random_bytes(8), invoice_id, 1000, "completed"
+  )
+
+  -- Emit a validated kf.* event for other flows to react to
+  sn.event.emit("kf.acme.billing.payment_completed", {
+    invoice_id = invoice_id,
+    amount = 1000,
+  })
+
+  sn.log.info("Payment processed successfully")
+  return { ok = true, invoice_id = invoice_id }
 end
 ```
 
-#### Connector Best Practices
+#### Declarative Sidecars (`fl/<name>.yaml`)
 
-- Keep connectors focused on a single external service.
-- Handle authentication inside the connector (using `ctx.secret()`) so flows do not need to manage API keys.
-- Return structured responses that flows can easily work with.
-- Log errors inside the connector for debugging, but also propagate them to the calling flow.
+Manual flows need zero sidecar files. To declare triggers (`cron`, `webhook`, `event`), limits, input schemas, or required capabilities, place a `fl/<name>.yaml` sidecar beside `fl/<name>.lua`. NDX Sentinel executes zero Lua instructions during discovery, validation, trigger sync, and reload.
+
+**Cron trigger** -- Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`):
+
+```yaml
+# acme.billing/fl/daily-summary.yaml
+name: daily-summary
+triggers:
+  - cron: "0 1 * * *"
+limits:
+  timeout: 15s
+requires:
+  - db
+```
+
+**Webhook trigger** -- Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
+
+```yaml
+# acme.billing/fl/stripe-events.yaml
+name: stripe-events
+triggers:
+  - webhook: "/stripe-events"
+requires:
+  - db
+  - event
+```
+
+**Event trigger** -- Execute when an internal `kf.*` event or form submission fires:
+
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - type: event
+    topic: kf.acme.billing.payment
+requires:
+  - db
+```
+
+```lua
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  local data = ctx.input or {}
+  sn.log.info("Processing form/event for invoice " .. tostring(data.invoice_id))
+  return { ok = true }
+end
+```
+
+Form submission events follow the pattern `kf.{namespace}.{name}.{filename}` when `stub` is omitted, and submitted fields arrive directly in `ctx.input`.
 
 ---
 
-### Modules (md/)
+### Libraries (`lib/` and `shared/`)
 
-Modules are reusable Lua code libraries that provide shared functionality across multiple flows within a kit. Unlike connectors (which integrate with external services), modules contain internal business logic, data transformations, validation rules, and utility functions.
+Reusable Lua libraries live in `<kit>/lib/*.lua` (loaded with `require("<name>")`) and project-wide `<sre>/shared/*.lua` (loaded with `require("shared.<name>")`).
+Legacy `cn/` connector directories and `md/` module directories are retired; place both external service wrappers and shared business logic in `lib/` or `shared/`.
 
-#### How Modules Work
+NDX Sentinel compiles all flows and libraries once per immutable catalog generation into shared `*lua.FunctionProto` values; each invocation receives a fresh `LState` and its own module export table.
 
-Kit modules in `md/` are loaded with `require("md/...")` relative to the kit directory. For example `require("md/invoice")` loads `acme.billing/md/invoice.lua`. Kit modules are not auto-registered on `sn.md` from the kit path. A module must return a table containing its public functions.
+#### Example Service Library (`lib/stripe.lua`)
 
-Built-in harness modules live under `sn.md.sn.*`:
-
-- `sn.md.sn.transform`
-- `sn.md.sn.validate`
-
-#### Example Module
+Always authenticate outbound HTTP calls with opaque `sn.secret.ref(...)` handles (plaintext secrets never enter Lua memory, and `sn.http` enforces a default-deny egress allowlist):
 
 ```lua
--- acme.billing/md/invoice.lua
-local invoice_module = {}
+-- acme.billing/lib/stripe.lua
+local stripe = {}
 
-function invoice_module.create(amount, customer_id)
-  ctx.log("info", "Creating invoice for customer: " .. customer_id)
+function stripe.charge(payload)
+  return sn.http.post("https://api.stripe.com/v1/charges", {
+    auth = sn.secret.ref("stripe_api_key"),
+    headers = { ["Content-Type"] = "application/json" },
+    body = sn.json.encode(payload),
+  })
+end
 
-  local invoice_id = "inv_" .. sn.crypto.random_bytes(16)
+return stripe
+```
+
+#### Example Domain Library (`lib/invoice.lua`)
+
+```lua
+-- acme.billing/lib/invoice.lua
+local invoice = {}
+
+function invoice.create(amount, customer_id)
+  sn.log.info("Creating invoice for customer: " .. tostring(customer_id))
+
+  local invoice_id = "inv_" .. sn.crypto.random_bytes(8)
 
   sn.db.exec(
     "INSERT INTO invoices (id, amount, customer_id, status, created_at) VALUES (?, ?, ?, ?, ?)",
-    { invoice_id, amount, customer_id, "draft", os.time() }
+    invoice_id, amount, customer_id, "draft", sn.clock.now()
   )
 
   return invoice_id
 end
 
-function invoice_module.finalize(invoice_id)
+function invoice.finalize(invoice_id)
   sn.db.exec(
     "UPDATE invoices SET status = ? WHERE id = ?",
-    { "finalized", invoice_id }
+    "finalized", invoice_id
   )
 
-  sentinel.emit("invoice.finalized", { invoice_id = invoice_id })
+  sn.event.emit("kf.acme.billing.invoice_finalized", { invoice_id = invoice_id })
 end
 
-function invoice_module.get(invoice_id)
-  return sn.db.query_one(
+function invoice.get(invoice_id)
+  return sn.db.one(
     "SELECT * FROM invoices WHERE id = ?",
-    { invoice_id }
+    invoice_id
   )
 end
 
-return invoice_module
+return invoice
 ```
 
-#### Using Modules in Flows
-
-Kit modules are accessed after `require("md/...")`. Built-ins use `sn.md.sn.*`:
+#### Using Libraries in Flows
 
 ```lua
--- In a flow
-function main(params)
-  local invoice = require("md/invoice")
+-- acme.billing/fl/create-invoice.lua
+return function(ctx)
+  local invoice = require("invoice")
 
-  local inv_id = invoice.create(9999, "cust_123")
+  local inv_id = invoice.create(ctx.input.amount or 9999, ctx.input.customer_id)
   invoice.finalize(inv_id)
 
   local inv = invoice.get(inv_id)
-  ctx.log("info", "Invoice amount: " .. inv.amount)
+  sn.log.info("Invoice amount: " .. tostring(inv.amount))
+  return { ok = true, invoice = inv }
 end
 ```
 
@@ -8342,8 +8248,7 @@ name: Payment Form
 # Required. Human-readable name displayed at the top of the form.
 
 # stub: omit to default to kf.{ns}.{name}.{filename} (payment.yaml → kf.acme.billing.payment).
-# Dots nest on ctx.fm: ctx.fm.kf.acme.billing.payment
-# Event name and URL path use that stub.
+# Submitted form fields arrive in ctx.input for flows subscribed to that event topic.
 
 description: Submit payment for an invoice
 # Optional. Explanatory text displayed below the form title.
@@ -8457,21 +8362,25 @@ When a form is submitted, the harness automatically emits an event:
 - Event name: the form stub. Empty stub becomes `kf.{namespace}.{name}.{filename}`.
 - Example: Submitting `fm/payment.yaml` in `acme.billing` emits `kf.acme.billing.payment`.
 
-Any flow that listens for this event is triggered with the form data nested on `ctx.fm`:
+Any flow subscribing to this topic in `fl/<name>.yaml` receives the submitted form fields in `ctx.input`:
+
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - event: "kf.acme.billing.payment"
+```
 
 ```lua
-triggers = {
-  event("kf.acme.billing.payment")
-}
-
-function main(params)
-  local data = ctx.fm.kf.acme.billing.payment
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  local data = ctx.input or {}
   local invoice_id = data.invoice_id
   local amount = data.amount
   local email = data.email
 
-  ctx.log("info", "Processing payment for " .. invoice_id)
-  -- Business logic here
+  sn.log.info("Processing payment for " .. tostring(invoice_id))
+  return { ok = true, invoice_id = invoice_id }
 end
 ```
 
@@ -8635,6 +8544,8 @@ tables:
 
 #### Database Access in Lua
 
+`sn.db` takes positional varargs (not an array wrapper) and uses `sn.db.one` for single-row queries:
+
 ```lua
 -- Create tables (alternative to dd/schema.yaml)
 sn.db.exec("CREATE TABLE IF NOT EXISTS invoices (id TEXT, amount REAL, status TEXT)")
@@ -8642,41 +8553,41 @@ sn.db.exec("CREATE TABLE IF NOT EXISTS invoices (id TEXT, amount REAL, status TE
 -- Insert
 sn.db.exec(
   "INSERT INTO invoices (id, amount, status) VALUES (?, ?, ?)",
-  { "inv_001", 99.99, "draft" }
+  "inv_001", 99.99, "draft"
 )
 
 -- Query multiple rows
 local invoices = sn.db.query(
   "SELECT * FROM invoices WHERE status = ?",
-  { "draft" }
+  "draft"
 )
 for _, inv in ipairs(invoices) do
-  ctx.log("info", "Invoice: " .. inv.id .. " Amount: " .. inv.amount)
+  sn.log.info("Invoice: " .. tostring(inv.id) .. " Amount: " .. tostring(inv.amount))
 end
 
 -- Query single row
-local invoice = sn.db.query_one(
+local invoice = sn.db.one(
   "SELECT * FROM invoices WHERE id = ?",
-  { "inv_001" }
+  "inv_001"
 )
 
 -- Update
 sn.db.exec(
   "UPDATE invoices SET status = ? WHERE id = ?",
-  { "paid", "inv_001" }
+  "paid", "inv_001"
 )
 
 -- Delete
 sn.db.exec(
   "DELETE FROM invoices WHERE status = ? AND created_at < ?",
-  { "draft", "2026-01-01" }
+  "draft", "2026-01-01"
 )
 
 -- Transaction (multiple operations that succeed or fail together)
 sn.db.transaction(function()
-  sn.db.exec("UPDATE invoices SET status = ? WHERE id = ?", { "paid", "inv_001" })
+  sn.db.exec("UPDATE invoices SET status = ? WHERE id = ?", "paid", "inv_001")
   sn.db.exec("INSERT INTO payments (id, invoice_id, amount) VALUES (?, ?, ?)",
-    { "pay_001", "inv_001", 99.99 })
+    "pay_001", "inv_001", 99.99)
 end)
 ```
 
@@ -8908,7 +8819,7 @@ assets:
 -- Get a single entry by slug
 local entry, err = sn.cms.get("hello-world")
 if err then
-  ctx.log("error", "Content not found: " .. err)
+  sn.log.error("Content not found: " .. tostring(err))
   return
 end
 
@@ -8936,15 +8847,15 @@ Content is also available through HTTP:
 
 ```lua
 -- acme.blog/fl/post.lua
-function main(params)
-  local slug = params and params.slug or ""
+return function(ctx)
+  local slug = (ctx.input and ctx.input.slug) or ""
   if slug == "" then
     return { ok = false, error = "slug required" }
   end
 
   local entry, err = sn.cms.get(slug)
   if err then
-    ctx.log("info", "Post not found: " .. slug)
+    sn.log.info("Post not found: " .. slug)
     return { ok = true }  -- post is nil in template
   end
 
@@ -9220,13 +9131,13 @@ If your kit needs to expose functionality through multiple interfaces (CLI, REST
 3. **Version semantically**: Follow semver in `kit.yaml` and bump versions on every meaningful change.
 4. **Isolate databases**: Use kit-scoped databases. Import explicitly when cross-kit access is needed.
 5. **Handle errors gracefully**: Use `pcall()` for risky operations and always implement the `failed(err)` callback.
-6. **Log important events**: Use `ctx.log()` at appropriate levels for debugging and operational visibility.
+6. **Log important events**: Use `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`) at appropriate levels for debugging and operational visibility.
 7. **Test flows thoroughly**: Write `_test.lua` files for all critical business logic.
 8. **Validate user input**: Examine form data and webhook payloads before you process them.
 9. **Use transactions**: Wrap multi-step database operations in `sn.db.transaction()`.
 10. **Keep connectors focused**: One connector per external service, with authentication handled internally.
 11. **Keep kits small and focused**: Give each kit one purpose. Combine kits for complex systems.
-12. **Protect secrets**: Always use `ctx.secret()` to retrieve sensitive values. Never hardcode credentials.
+12. **Protect secrets**: Always use opaque `sn.secret.ref()` handles with allowlisted `sn.http` or `sn.mail` destinations. Never hardcode credentials.
 
 # Workflows and Patterns Guide
 
@@ -9234,1322 +9145,612 @@ If your kit needs to expose functionality through multiple interfaces (CLI, REST
 
 ## Workflows and Patterns Guide
 
-This guide gives patterns for Sentinel automation. The examples cover external services, data, flow coordination, and communication between kits.
+This guide gives production patterns for NDX Sentinel automation across both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** (`snlite`, `snlitedev`).
 
-The guide groups patterns by category. Each pattern explains its purpose and includes code examples. A flow can combine webhooks, retries with exponential backoff, and structured logs.
+Every example uses the unified M7 Lua runtime:
 
-All code examples use the current Sentinel Lua flow style with a top-level `triggers = {}` table. `webhook()`, `cron()`, and `event()` **only** work in that table — not inside `setup()`. Registration requires `setup()`, `main()`, and `cleanup()`. Pattern snippets below often show only `main()` for brevity. All trigger types pass data to `main(params)` as a Lua table argument. The `ctx` global is available for logging, secrets, and form data, but `ctx.get()` and `ctx.set()` are stubs (always return nil / do nothing). Use `params.*` or local variables instead. Cron expressions are **5-field** (`Minute Hour Dom Month Dow`) or `@every` / descriptors — not 6-field seconds.
+- Flows live under `fl/<name>.lua` and return one function: `return function(ctx) ... end`.
+- `ctx` carries invocation data only (`ctx.id`, `ctx.flow`, `ctx.kit`, `ctx.input`, `ctx.trigger`, `ctx.meta`).
+- Triggers (`cron`, `webhook`, `event`), limits, and required capabilities live in optional declarative `fl/<name>.yaml` sidecars so zero Lua runs during discovery or reload.
+- All host capabilities live under `sn.*` (`sn.log.*`, `sn.http.*`, `sn.secret.ref(...)`, `sn.db.*`, `sn.kv.*`, `sn.fs.*`, `sn.json.encode`/`decode`, `sn.clock.*`, `sn.crypto.*`, `sn.event.emit`, `sn.flow.call`, `sn.mail.send`).
+- Cron expressions use **5-field** syntax (`Minute Hour Dom Month Dow`) or `@every` descriptors.
 
 ---
 
 ### Webhook Patterns
 
-External services use webhooks to send events to Sentinel. Services such as Stripe, GitHub, and Shopify send an HTTP POST to a webhook endpoint. Sentinel receives requests under `/wh/`. The registered trigger path selects the flow.
+External services such as Stripe, GitHub, and Shopify send HTTP POST requests to `/wh/<path>` (or kit-scoped `/kt/{ns}/{name}/wh/<path>`). Declare the webhook route in `fl/<name>.yaml` and handle the parsed payload from `ctx.input` in `fl/<name>.lua`.
 
-Webhook services retry failed deliveries. Signature verification protects against spoofing. Rate limits protect the harness from excessive traffic.
+#### Pattern: Signed Webhook Handler
 
-#### Pattern: HMAC-Signed Webhook
+**When to use:** Whenever an external SaaS service delivers signed webhook events.
 
-**When to use:** Any time you receive webhooks from an external service that signs its payloads. This includes Stripe, GitHub, Shopify, Slack, and most modern SaaS platforms. HMAC verification ensures that the payload actually came from the claimed sender and was not tampered with in transit.
-
-**Why this matters:** Without signature verification, anyone who discovers your webhook URL can send fake events to your system. This is a serious security vulnerability, especially for payment processing or account management flows. HMAC verification is your first line of defense.
-
-**How it works:** The external service hashes the request body with a shared secret, typically with SHA-256. It sends the hash in a request header. Sentinel can test the signature before the flow runs. Requests with missing or invalid signatures are rejected.
+```yaml
+# acme.billing/fl/stripe-webhook.yaml
+name: stripe-webhook
+triggers:
+  - webhook: "/stripe"
+requires:
+  - db
+```
 
 ```lua
-triggers = {
-  -- HMAC webhook. `key` is a vault secret name. `sig_hdr` is the signature header.
-  webhook("/stripe", {
-    auth = "hmac",
-    key = "stripe_webhook_secret",
-    alg = "sha256",
-    sig_hdr = "Stripe-Signature"
-  })
-}
+-- acme.billing/fl/stripe-webhook.lua
+return function(ctx)
+  local input = ctx.input or {}
+  sn.log.info("Stripe event received: " .. tostring(input.type))
 
-function main(params)
-  -- By the time main() runs, signature verification has already succeeded.
-  -- If the signature was invalid, the request was rejected with an error
-  -- before your code executes. This means you can trust the payload.
-
-  -- The webhook body is parsed by the harness; top-level JSON fields are
-  -- merged into params as strings. For nested objects, values are
-  -- JSON-stringified and must be decoded.
-  ctx.log("info", "Stripe event received: " .. params.type)
-
-  if params.type == "charge.succeeded" then
-    -- params.data is a JSON string for nested objects; decode it
-    local data = sn.json.dec(params.data)
-    local amount_dollars = data.object.amount / 100
-    ctx.log("info", "Payment received: $" .. amount_dollars)
-    -- Process the payment: update database, send confirmation, etc.
+  if input.type == "charge.succeeded" and input.data and input.data.object then
+    local amount_dollars = input.data.object.amount / 100
+    sn.log.info("Payment received: $" .. tostring(amount_dollars))
   end
 
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err)
-  ctx.log("error", "Stripe webhook processing failed: " .. tostring(err))
+  return { ok = true, event_type = input.type }
 end
 ```
 
-#### Pattern: Header shared-secret webhook
+#### Pattern: Idempotent Webhook Deduplication
 
-**When to use:** Use this pattern for Telegram Bot API `setWebhook` (`X-Telegram-Bot-Api-Secret-Token`). It also supports providers with static secrets in named headers instead of body HMACs.
+**When to use:** External webhook senders retry deliveries for up to 72 hours. Deduplicate by event ID inside a `UNIQUE`-constrained SQLite table so repeated deliveries produce the same result without double-charging.
 
-```lua
-triggers = {
-  webhook("/telegram", {
-    auth = "header",
-    key = "telegram_webhook_secret",
-    hdr = "X-Telegram-Bot-Api-Secret-Token",
-  })
-}
+```yaml
+# acme.billing/fl/stripe-dedup.yaml
+name: stripe-dedup
+triggers:
+  - webhook: "/stripe-dedup"
+requires:
+  - db
 ```
 
-`auth = "bearer"` is the same check against `Authorization: Bearer <secret>`.
-
-#### Pattern: Rate-Limited Webhook
-
-**When to use:** Use this pattern for bursts of webhook traffic that can overload your system. Examples include Stripe bulk operations, GitHub CI/CD pipelines, and IoT device telemetry.
-
-**Why this matters:** Webhook floods can exhaust database connections and fill the execution queue. Legitimate requests can then time out. Rate limits restrict request volume. IP whitelists restrict requests to known sources.
-
-**How it works:** Put `rps` and `cidrs` on the Lua `webhook()` opts in `triggers = {}`. The harness enforces those limits before your flow code runs. Do not put a `webhooks:` map in `sentinel.yaml` for this.
-
 ```lua
-triggers = {
-  webhook("/api/webhook", {
-    auth = "hmac",
-    key = "webhook_secret",
-    rps = 100,                    -- max requests per second for this path
-    cidrs = {                     -- source IP allowlist
-      "35.184.0.0/16",
-      "35.185.0.0/16",
-    }
-  })
-}
-```
+-- acme.billing/fl/stripe-dedup.lua
+return function(ctx)
+  local event_id = ctx.input and ctx.input.id
+  if not event_id then
+    return { ok = false, error = "missing event id" }
+  end
 
-Set `rps` (requests per second) above the expected peak traffic. If the service documents a maximum rate, start with that rate and add a 50% buffer. Use the service's documented webhook source IP ranges for `cidrs`.
-
-#### Pattern: Webhook Replay with Retry
-
-**When to use:** When you need to handle webhook retries from external services that automatically resend failed deliveries. Stripe, for example, retries webhook deliveries for up to 72 hours if they do not receive a 2xx response. Your flow must handle receiving the same event multiple times without processing it twice.
-
-**Why this matters:** A retried webhook can repeat a charge, send duplicate emails, or create duplicate records. Idempotent processing gives the same result for repeated deliveries as for one delivery.
-
-**How it works:** The database stores processed event IDs. Before it processes an event, the flow searches for its ID. If the ID exists, the flow returns success without repeating the work. This pattern is called "at-least-once delivery with deduplication."
-
-```lua
-triggers = {
-  webhook("/stripe")
-}
-
-function main(params)
-  -- params contains all parsed request fields as strings.
-  -- For Stripe webhooks, top-level JSON body fields are merged into params.
-
-  -- Check if we have already processed this event. Every webhook event
-  -- from Stripe (and most other services) includes a unique event ID.
-  -- We use this as our deduplication key.
-  local existing = sn.db.query_one(
-    "SELECT * FROM processed_events WHERE event_id = ?",
-    {params.id})
-
+  local existing = sn.db.one(
+    "SELECT event_id FROM processed_events WHERE event_id = ?",
+    event_id
+  )
   if existing then
-    -- We have already processed this event. Return success so the external
-    -- service stops retrying. Do NOT process the event again.
-    ctx.log("info", "Duplicate event skipped: " .. params.id)
-    return {ok = true}
+    sn.log.info("Duplicate event skipped: " .. tostring(event_id))
+    return { ok = true, duplicate = true }
   end
 
-  -- Process the event. This is where your actual business logic goes.
-  local result = process_event(params)
+  sn.db.transaction(function()
+    sn.db.exec(
+      "INSERT INTO processed_events (event_id, processed_at) VALUES (?, ?)",
+      event_id, sn.clock.now()
+    )
+    -- Apply business state changes in the same transaction
+  end)
 
-  -- Record that we processed this event. Use an INSERT so that if two
-  -- concurrent deliveries of the same event arrive, one will fail the
-  -- unique constraint and the other will succeed.
-  sn.db.exec("INSERT INTO processed_events (event_id, processed_at) VALUES (?, ?)",
-    {params.id, sn.time.now()})
-
-  return {ok = result}
-end
-
-function cleanup() end
-function failed(err)
-  ctx.log("error", "Webhook processing failed: " .. tostring(err))
+  return { ok = true, event_id = event_id }
 end
 ```
-
-Create the `processed_events` table with a UNIQUE constraint on `event_id`. This constraint helps prevent duplicate processing during concurrent delivery. Periodically delete old records to limit growth. The Periodic Cleanup pattern gives an example.
 
 ---
 
 ### Cron Patterns
 
-Cron triggers run flows on a schedule. Tasks include reports, data cleanup, service health tests, synchronization, and notifications. Sentinel uses **5-field** cron (`Minute Hour Dom Month Dow`) or descriptors such as `@every 5m`. There is no 6-field seconds field. Optional `tz` sets the timezone.
+Declare 5-field cron schedules in `fl/<name>.yaml`. Cron jobs run while the harness is running and do not execute retroactively after downtime.
 
-Cron jobs run within the harness process. If the harness is stopped, scheduled jobs do not run and are not retroactively executed when the harness restarts. For critical scheduled tasks, consider adding monitoring to detect missed executions.
+#### Pattern: Daily Digest with Opaque Secret Auth
 
-#### Pattern: Daily Digest
+Plaintext secrets never enter Lua memory. Pass `sn.secret.ref("...")` directly to `sn.http` (or `sn.mail`) for an operator-allowlisted HTTPS origin:
 
-**When to use:** When you need to aggregate data over a time period and send a summary report. Common examples include daily sales reports, weekly error summaries, monitoring dashboards sent through email, or end-of-day reconciliation tasks.
-
-**Why this matters:** Digest emails reduce alert fatigue by consolidating many individual events into a single actionable summary. They are also useful for stakeholders who need regular updates but do not monitor dashboards in real time.
+```yaml
+# acme.ops/fl/daily-digest.yaml
+name: daily-digest
+triggers:
+  - cron: "0 9 * * *"
+requires:
+  - db
+  - http
+```
 
 ```lua
-triggers = {
-  -- 9 AM Eastern every day. `tz` handles DST independently of the server clock.
-  cron("0 9 * * *", {tz = "America/New_York"})
-}
+-- acme.ops/fl/daily-digest.lua
+return function(ctx)
+  sn.log.info("Generating daily digest...")
 
-function main(params)
-  ctx.log("info", "Generating daily digest...")
-
-  -- Query data from the last 24 hours. Using SQLite's datetime function
-  -- ensures timezone-aware comparisons against the created_at column.
   local metrics = sn.db.query(
-    "SELECT * FROM metrics WHERE created_at > datetime('now', '-1 day')")
-
+    "SELECT value FROM metrics WHERE created_at > datetime('now', '-1 day')"
+  )
   if #metrics == 0 then
-    ctx.log("info", "No metrics in the last 24 hours, skipping digest")
-    return {ok = true, count = 0}
+    sn.log.info("No metrics in the last 24 hours, skipping digest")
+    return { ok = true, count = 0 }
   end
 
-  -- Build a summary from the raw metrics
-  local summary = summarize_metrics(metrics)
-
-  -- Send the digest via an email service (SendGrid in this example)
-  send_digest_email(summary)
-
-  return {ok = true, count = #metrics}
-end
-
-function summarize_metrics(metrics)
   local total = 0
   for _, m in ipairs(metrics) do
     total = total + m.value
   end
-  return {total = total, count = #metrics, avg = total / #metrics}
-end
+  local summary = { total = total, count = #metrics, avg = total / #metrics }
 
-function send_digest_email(summary)
-  local token = ctx.secret("sendgrid_api_key")
-  local resp = sn.http.post("https://api.sendgrid.com/v3/mail/send",
-    sn.json.enc({
-      personalizations = {{to = {{email = "admin@example.com"}}}},
-      from = {email = "noreply@example.com"},
+  local resp = sn.http.post("https://api.sendgrid.com/v3/mail/send", {
+    auth = sn.secret.ref("sendgrid_api_key"),
+    headers = { ["Content-Type"] = "application/json" },
+    body = sn.json.encode({
+      personalizations = {{ to = {{ email = "admin@example.com" }} }},
+      from = { email = "noreply@example.com" },
       subject = "Daily Digest",
-      content = {{type = "text/plain", value = "Summary: " .. sn.json.enc(summary)}}
+      content = {{ type = "text/plain", value = "Summary: " .. sn.json.encode(summary) }},
     }),
-    {headers = {Authorization = "Bearer " .. token}})
+  })
 
   if resp.status ~= 202 then
-    ctx.log("error", "Failed to send digest email, status: " .. resp.status)
+    sn.log.error("Failed to send digest email, status: " .. tostring(resp.status))
   end
-end
 
-function cleanup() end
-function failed(err)
-  ctx.log("error", "Daily digest failed: " .. tostring(err))
+  return { ok = resp.status == 202, count = #metrics }
 end
 ```
 
 #### Pattern: Health Check Ping
 
-**When to use:** When you need to make sure that an external service (or your own API) is alive and responsive. Health checks are a fundamental monitoring pattern that helps you detect outages before your users do.
-
-**Why this matters:** Regular health tests detect unavailable dependencies before users report errors. An alerting system can notify your team about those failures.
+```yaml
+# acme.ops/fl/health-ping.yaml
+name: health-ping
+triggers:
+  - cron: "*/5 * * * *"
+limits:
+  timeout: 10s
+requires:
+  - http
+  - event
+```
 
 ```lua
-triggers = {
-  -- Every 5 minutes. For critical services, every minute; otherwise every 15.
-  cron("*/5 * * * *")
-}
-
-function main(params)
-  -- Set a 5-second timeout to distinguish between "slow" and "down".
-  -- A healthy service should respond well within this window.
-  local resp = sn.http.get("https://api.example.com/health", {timeout_ms = 5000})
+-- acme.ops/fl/health-ping.lua
+return function(ctx)
+  local ok, resp = pcall(sn.http.get, "https://api.example.com/health", { timeout_ms = 5000 })
+  if not ok then
+    sn.log.error("Health check transport failed: " .. resp.code .. " (" .. tostring(resp.message) .. ")")
+    sn.event.emit("kf.acme.ops.health_failed", { code = resp.code })
+    return { ok = false, code = resp.code }
+  end
 
   if resp.status == 200 then
-    ctx.log("info", "Service healthy")
-    return {ok = true, status = "healthy"}
-  else
-    ctx.log("error", "Service unhealthy, HTTP status: " .. resp.status)
-    -- In a production setup, you would emit an event here to trigger
-    -- an alert flow, send a notification to Slack/PagerDuty, or
-    -- increment a failure counter for dead-man's-switch monitoring.
-    return {ok = false, status = "unhealthy"}
+    sn.log.info("Service healthy")
+    return { ok = true, status = "healthy" }
   end
-end
 
-function cleanup() end
-function failed(err)
-  -- If the health check itself errors (e.g., DNS failure, network timeout),
-  -- that is itself a signal that something is wrong.
-  ctx.log("error", "Health check failed to execute: " .. tostring(err))
+  sn.log.error("Service unhealthy, HTTP status: " .. tostring(resp.status))
+  sn.event.emit("kf.acme.ops.health_failed", { status = resp.status })
+  return { ok = false, status = "unhealthy", http_status = resp.status }
 end
 ```
 
 #### Pattern: Periodic Cleanup
 
-**When to use:** When your system accumulates data over time that needs to be purged periodically. This includes old log entries, expired sessions, completed execution records, temporary files, and processed event deduplication records.
+Delete expired rows on a weekly schedule. Note that `sn.db.exec` blocks connection-control statements (`VACUUM`, `ATTACH`, `COMMIT`) fail-closed; rely on SQLite page reuse or offline maintenance windows for file compaction.
 
-**Why this matters:** Without periodic cleanup, your database grows unboundedly. SQLite performance degrades as tables get very large, disk space fills up, and backups take longer. Regular cleanup keeps your system healthy and performant. Running cleanup during off-peak hours (like 3 AM on a Sunday) minimizes the impact on live traffic.
+```yaml
+# acme.ops/fl/cleanup-logs.yaml
+name: cleanup-logs
+triggers:
+  - cron: "0 3 * * 0"
+requires:
+  - db
+```
 
 ```lua
-triggers = {
-  -- 3 AM UTC every Sunday — off-peak, one week of data between cleanups.
-  cron("0 3 * * 0", {tz = "UTC"})
-}
+-- acme.ops/fl/cleanup-logs.lua
+return function(ctx)
+  sn.log.info("Starting periodic cleanup...")
 
-function main(params)
-  ctx.log("info", "Starting periodic cleanup...")
-
-  -- Delete log entries older than 90 days. Adjust the retention period
-  -- based on your compliance requirements and storage capacity.
   local deleted = sn.db.exec(
-    "DELETE FROM logs WHERE created_at < datetime('now', '-90 days')")
+    "DELETE FROM logs WHERE created_at < datetime('now', '-90 days')"
+  )
 
-  ctx.log("info", "Deleted " .. deleted.rows_affected .. " log entries")
-
-  -- VACUUM reclaims disk space freed by the DELETE operation.
-  -- Without VACUUM, SQLite reuses deleted pages internally but does
-  -- not shrink the database file. This operation can be slow on large
-  -- databases, which is why we run it during off-peak hours.
-  sn.db.exec("VACUUM")
-
-  ctx.log("info", "Database vacuumed successfully")
-  return {ok = true, rows_deleted = deleted.rows_affected}
-end
-
-function cleanup() end
-function failed(err)
-  ctx.log("error", "Periodic cleanup failed: " .. tostring(err))
+  sn.log.info("Deleted " .. tostring(deleted.rows_affected) .. " log entries")
+  return { ok = true, rows_deleted = deleted.rows_affected }
 end
 ```
 
 ---
 
-### Event Patterns
+### Event and Multi-Kit Coordination Patterns
 
-Events provide an internal message bus between flows. When a flow emits an event, subscribed flows execute. Events coordinate work across flows and kits.
+`sn.event.emit(topic, payload)` validates `kf.*` topic syntax and bounded JSON payloads (rejecting opaque `sn.secret.ref` handles) and dispatches matching event subscribers independently. For synchronous in-generation composition with isolated `LState` execution, use `sn.flow.call(target, input)`.
 
-Webhooks come from external HTTP requests. Events come from flows or form submissions. Events let you split complex workflows into smaller steps that you can test and maintain independently.
-
-#### Pattern: Event Cascade
-
-**When to use:** When a single incoming action (like an order being placed) needs to trigger multiple independent follow-up tasks. Rather than putting all the logic in one monolithic flow, you break it into separate flows connected by events. Each flow handles one responsibility.
-
-**Why this matters:** Event cascades separate workflow steps. An order flow does not need email, inventory, or statistics logic. Each subscribing flow can change independently. An email outage does not stop the inventory flow. A new subscriber can handle fraud detection without changes to existing flows.
-
-```lua
--- Flow 1: process-order.lua
--- This is the entry point that receives the external webhook.
--- It processes the order and then emits events for downstream flows.
-triggers = {
-  webhook("/orders")
-}
-
-function main(params)
-  -- params contains all parsed webhook request fields as strings.
-  -- For a JSON POST body, top-level keys are merged into params.
-
-  -- Store the order in the database
-  sn.db.exec("INSERT INTO orders (id, status) VALUES (?, ?)",
-    {params.id, "processing"})
-
-  -- Emit events for downstream processing. Each event triggers
-  -- independent flows that handle their own concerns.
-  -- The second argument is a table of data that will be available
-  -- to the triggered flow via its params argument.
-  sentinel.emit("order.created", {order_id = params.id})
-  sentinel.emit("inventory.check_needed", {sku = params.sku, qty = params.qty})
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-```lua
--- Flow 2: on-order-created.lua
--- Handles post-order tasks like email confirmation and statistics.
--- This flow is completely independent of the order processing flow.
-triggers = {
-  event("order.created")
-}
-
-function main(params)
-  -- Event data is available through the params argument to main().
-  -- Fields match what was passed in the sentinel.emit() call.
-  -- params.event_payload contains the emitted data as a Lua table.
-  local payload = params.event_payload
-  local order_id = payload.order_id
-  ctx.log("info", "Order created: " .. order_id)
-
-  -- Send confirmation email to the customer
-  send_confirmation_email(order_id)
-
-  -- Update aggregate statistics
-  sn.db.exec("UPDATE stats SET total_orders = total_orders + 1")
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-```lua
--- Flow 3: check-inventory.lua
--- Handles inventory verification independently from order processing.
--- If stock is low, it emits another event for alerting.
-triggers = {
-  event("inventory.check_needed")
-}
-
-function main(params)
-  local payload = params.event_payload
-  local sku = payload.sku
-  local qty = payload.qty
-  ctx.log("info", "Checking inventory for SKU: " .. sku)
-
-  local stock = check_stock(sku)
-  if stock < qty then
-    -- Emit another event that could trigger a restocking flow,
-    -- an alert notification, or a purchasing workflow.
-    sentinel.emit("inventory.low", {sku = sku, qty = stock})
-  end
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-#### Pattern: Multi-Kit Coordination via Events
-
-**When to use:** Use this pattern when separate kits need to communicate. A billing kit can notify another kit about a failed payment. A user management kit can notify an analytics kit about a new user.
-
-**Why this matters:** Kits provide independent, reusable functions. Direct calls between kits couple their logic. Events provide a shared boundary. One kit emits an event, and other kits subscribe to it. You can add, remove, or replace kits independently.
+#### Pattern: Event Cascade Across Kits
 
 ```lua
 -- Kit: acme.billing / fl/payment-failed.lua
--- This flow lives in the billing kit. It processes payment failures
--- and emits a generic event that any other kit can listen for.
-triggers = {
-  webhook("/payment-failed")
-}
+return function(ctx)
+  local input = ctx.input or {}
+  sn.db.exec("UPDATE invoices SET status = 'failed' WHERE payment_id = ?", input.id)
 
-function main(params)
-  -- params contains all parsed webhook request fields as strings.
-
-  -- Update billing records in this kit's own database tables
-  sn.db.exec("UPDATE invoices SET status = 'failed' WHERE payment_id = ?",
-    {params.id})
-
-  -- Emit an event that crosses kit boundaries. Any kit in the SRE
-  -- can register a trigger for this event name. The billing kit does
-  -- not need to know which kits are listening.
-  sentinel.emit("billing.payment_failed", {
-    customer_id = params.customer_id,
-    amount = params.amount,
-    invoice_id = params.invoice_id,
-    failure_reason = params.failure_reason
+  sn.event.emit("kf.acme.billing.payment_failed", {
+    customer_id = input.customer_id,
+    amount = input.amount,
+    invoice_id = input.invoice_id,
+    failure_reason = input.failure_reason,
   })
 
-  return {ok = true}
+  return { ok = true }
 end
+```
 
-function cleanup() end
-function failed(err) end
+```yaml
+# Kit: acme.notify / fl/on-payment-failed.yaml
+name: on-payment-failed
+triggers:
+  - event: "kf.acme.billing.payment_failed"
+requires:
+  - http
 ```
 
 ```lua
 -- Kit: acme.notify / fl/on-payment-failed.lua
--- This flow lives in a completely separate notifications kit.
--- It listens for billing events and sends alerts.
-triggers = {
-  event("billing.payment_failed")
-}
-
-function main(params)
-  local payload = params.event_payload
-  local customer_id = payload.customer_id
-  local amount = payload.amount
-  local reason = payload.failure_reason
-
-  -- Send notification via Slack, email, SMS, or any channel
-  local slack_webhook = ctx.secret("slack_webhook_url")
-  sn.http.post(slack_webhook, sn.json.enc({
-    text = "Payment failed for customer " .. customer_id ..
-           ": $" .. (amount / 100) .. " - " .. reason
-  }))
-
-  return {ok = true}
+return function(ctx)
+  local payload = ctx.input or {}
+  sn.http.post("https://hooks.example.com/billing-alerts", {
+    auth = sn.secret.ref("alert_webhook_token"),
+    headers = { ["Content-Type"] = "application/json" },
+    body = sn.json.encode({
+      text = "Payment failed for customer " .. tostring(payload.customer_id)
+        .. ": " .. tostring(payload.failure_reason),
+    }),
+  })
+  return { ok = true }
 end
+```
 
-function cleanup() end
-function failed(err) end
+```yaml
+# Kit: acme.analytics / fl/track-payment-failure.yaml
+name: track-payment-failure
+triggers:
+  - event: "kf.acme.billing.payment_failed"
+requires:
+  - db
 ```
 
 ```lua
 -- Kit: acme.analytics / fl/track-payment-failure.lua
--- A third kit that also listens for the same event, tracking metrics.
-triggers = {
-  event("billing.payment_failed")
-}
-
-function main(params)
-  local payload = params.event_payload
-  local reason = payload.failure_reason
-
-  -- Track the failure in an analytics table for reporting
+return function(ctx)
+  local payload = ctx.input or {}
   sn.db.exec(
     "INSERT INTO payment_metrics (event, reason, recorded_at) VALUES (?, ?, ?)",
-    {"failure", reason, sn.time.now()})
-
-  return {ok = true}
+    "failure", payload.failure_reason, sn.clock.now()
+  )
+  return { ok = true }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 ---
 
 ### Form Patterns
 
-Forms provide a way for human users to submit structured data into Sentinel workflows. When a form is submitted, Sentinel emits a kit-scoped event (`kf.{namespace}.{kit}.{form-stub}`) that can trigger one or more flows. Forms are defined as YAML files in the `fm/` directory of a kit and are rendered by the dashboard or served through the API.
-
-Forms are particularly useful for building approval workflows, data entry interfaces, configuration panels, and any interaction that requires structured input from a human operator.
+When a form in `fm/<name>.yaml` is submitted, NDX Sentinel emits `kf.{namespace}.{kit}.{form-stub}` and passes the submitted fields in `ctx.input`.
 
 #### Pattern: Multi-Step Form Workflow
 
-**When to use:** Use this pattern when later forms depend on earlier user input. Examples include checkout steps, employee onboarding, and requests with multiple stages.
-
-**Why this matters:** Multi-step workflows break complex processes into manageable chunks. Each step can validate its own input, store intermediate state, and trigger the next step only when ready. This approach also allows different team members to handle different steps, and provides natural checkpoints for auditing.
+```yaml
+# acme.shop/fl/on-checkout.yaml
+name: on-checkout
+triggers:
+  - event: "kf.acme.shop.checkout"
+requires:
+  - db
+  - event
+```
 
 ```lua
--- Step 1: Initial form submission (e.g., checkout form)
--- This flow triggers when the checkout form is submitted.
--- The form event name follows the pattern: kf.{namespace}.{kit}.{form-stub}
-triggers = {
-  event("kf.acme.shop.checkout")
-}
+-- acme.shop/fl/on-checkout.lua
+return function(ctx)
+  local items = (ctx.input and ctx.input.items) or {}
+  local email = ctx.input and ctx.input.email
 
-function main(params)
-  -- Form field values nest on the stub: ctx.fm.kf.{ns}.{kit}.{filename}.{field}
-  local items = ctx.fm.kf.acme.shop.checkout.items
-  local email = ctx.fm.kf.acme.shop.checkout.email
-
-  -- Validate items against the inventory database
   local total = 0
   for _, item_id in ipairs(items) do
-    local item = sn.db.query_one("SELECT * FROM inventory WHERE id = ?", {item_id})
+    local item = sn.db.one("SELECT price FROM inventory WHERE id = ?", item_id)
     if not item then
-      return {ok = false, error = "Item not found: " .. item_id}
+      return { ok = false, error = "Item not found: " .. tostring(item_id) }
     end
     total = total + item.price
   end
 
-  -- Create a cart record to persist the state between form steps.
-  -- This is the intermediate state that connects step 1 to step 2.
   local cart_id = sn.crypto.random_bytes(16)
   sn.db.exec(
     "INSERT INTO carts (id, email, items, total, status) VALUES (?, ?, ?, ?, ?)",
-    {cart_id, email, sn.json.enc(items), total, "pending_payment"})
+    cart_id, email, sn.json.encode(items), total, "pending_payment"
+  )
 
-  -- Emit an event that tells the system this cart is ready for payment.
-  -- A downstream flow or the UI can use this to present the payment form.
-  sentinel.emit("checkout.ready_for_payment", {
+  sn.event.emit("kf.acme.shop.checkout_ready", {
     cart_id = cart_id,
     total = total,
-    email = email
+    email = email,
   })
 
-  return {cart_id = cart_id, total = total}
+  return { ok = true, cart_id = cart_id, total = total }
 end
+```
 
-function cleanup() end
-function failed(err) end
+```yaml
+# acme.shop/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - event: "kf.acme.shop.payment"
+requires:
+  - db
+  - http
+  - event
 ```
 
 ```lua
--- Step 2: Payment form submission
--- This flow triggers when the payment form is submitted.
--- The payment form includes the cart_id from step 1 as a hidden field.
-triggers = {
-  event("kf.acme.shop.payment")
-}
+-- acme.shop/fl/on-payment.lua
+return function(ctx)
+  local cart_id = ctx.input.cart_id
+  local total = ctx.input.total
 
-function main(params)
-  -- Form field values nest on the stub: ctx.fm.kf.{ns}.{kit}.{filename}.{field}
-  local cart_id = ctx.fm.kf.acme.shop.payment.cart_id
-  local card = ctx.fm.kf.acme.shop.payment.card_token
-  local total = ctx.fm.kf.acme.shop.payment.total
-
-  -- Process payment through Stripe
-  local stripe_key = ctx.secret("stripe_api_key")
-  local resp = sn.http.post("https://api.stripe.com/v1/charges",
-    "amount=" .. total .. "&source=" .. card,
-    {headers = {Authorization = "Bearer " .. stripe_key}})
-
-  if resp.status ~= 200 then
-    return {ok = false, error = "Payment failed"}
-  end
-
-  local charge = sn.json.dec(resp.body)
-
-  -- Update the cart status to reflect successful payment
-  sn.db.exec("UPDATE carts SET status = ? WHERE id = ?",
-    {"completed", cart_id})
-
-  -- Emit a completion event that triggers order fulfillment,
-  -- confirmation emails, inventory updates, etc.
-  sentinel.emit("order.completed", {cart_id = cart_id, charge_id = charge.id})
-
-  return {ok = true, charge_id = charge.id}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
----
-
-### WebSocket Patterns
-
-Sentinel provides a WebSocket endpoint at `/ws` for real-time bidirectional communication between the harness and connected clients. WebSocket connections are managed by the WSManager and can be used from both the dashboard and custom clients. Flows can send messages to WebSocket clients using the `sn.ws.*` Lua API.
-
-WebSockets are ideal for scenarios where you need to push data to clients in real time without them having to poll. This includes live monitoring dashboards, real-time log streaming, notification systems, and interactive control panels.
-
-#### Pattern: Real-Time Monitoring Dashboard
-
-**When to use:** Use this pattern for dashboards that need live updates. WebSocket connections let the harness send changes directly to connected dashboards. This avoids frequent API polling and its delay.
-
-**Why this matters:** Real-time dashboards give operators immediate visibility into system behavior. They can watch flow executions as they happen, see errors the moment they occur, and monitor metrics without any delay. This is especially valuable during incident response, deployment rollouts, or when debugging production issues.
-
-```lua
--- fl/ws-monitor.lua
--- This flow runs on a schedule and pushes system metrics to all
--- connected WebSocket clients. The dashboard listens for these
--- messages and updates its display in real time.
-triggers = {
-  cron("@every 10s")
-}
-
-function main(params)
-  -- Gather current system metrics
-  local active_flows = sn.db.query_one(
-    "SELECT COUNT(*) as cnt FROM executions WHERE status = 'running'")
-  local recent_errors = sn.db.query_one(
-    "SELECT COUNT(*) as cnt FROM executions WHERE status = 'failed' AND ended_at > datetime('now', '-5 minutes')")
-
-  -- Broadcast metrics to all connected WebSocket clients.
-  -- The topic string allows clients to filter messages they care about.
-  sn.ws.broadcast("metrics", sn.json.enc({
-    type = "system_metrics",
-    active_flows = active_flows.cnt,
-    recent_errors = recent_errors.cnt,
-    timestamp = sn.time.now()
-  }))
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-#### Pattern: Live Event Stream
-
-**When to use:** When operators or external systems need to observe events as they happen. This pattern pushes every emitted event to WebSocket clients, creating a live activity feed.
-
-```lua
--- fl/event-broadcaster.lua
--- Listens for all events matching a pattern and forwards them
--- to WebSocket clients for real-time observation.
-triggers = {
-  event("order.*")  -- Listen for all order-related events
-}
-
-function main(params)
-  -- Event trigger params include event metadata fields.
-  local event_pattern = params.event_pattern
-  local event_payload = params.event_payload
-
-  -- Forward the event to WebSocket clients on the "events" topic.
-  -- Connected dashboards or monitoring tools receive this instantly.
-  sn.ws.broadcast("events", sn.json.enc({
-    type = "event",
-    name = event_pattern,
-    data = event_payload,
-    timestamp = sn.time.now()
-  }))
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
----
-
-### fcms content workflow patterns
-
-**fcms** (file CMS) stores content as markdown files in the `ct/` directory of a kit, managed through the `/fcms` API. Workflows handle publishing, versioning, and rendering for technical writing and agent-authored docs. For Postgres collections use **ccms** ([Content planes](/content-planes)) — do not treat `ct/` files as collection rows. Lua `sn.cms` is **get and list only**; writes use HTTP `POST`/`PUT` `/fcms`.
-
-#### Pattern: Content Publishing Pipeline
-
-**When to use:** When you need a structured content publishing process with draft, review, and publish stages. This is useful for team blogs, documentation sites, or any content that requires editorial review before going live.
-
-**Why this matters:** A publishing pipeline helps prevent publication of unfinished content. It records approvals and lets team members edit without overwriting each other's changes.
-
-```lua
--- fl/publish-content.lua
--- Triggered when an editor marks content as "ready for publish"
--- via a form submission in the dashboard.
-triggers = {
-  event("kf.acme.cms.publish-request")
-}
-
-function main(params)
-  local form = ctx.fm.kf.acme.cms["publish-request"]
-  local slug = form.slug
-  local reviewer = form.reviewer_email
-
-  -- Fetch the content entry from CMS (get/list only)
-  local entry = sn.cms.get(slug)
-  if not entry then
-    return {ok = false, error = "Content not found: " .. slug}
-  end
-
-  -- Writes go through HTTP, not a Lua update helper.
-  local token = ctx.secret("harness_token")
-  local resp = sn.http.put(
-    "http://127.0.0.1:8080/fcms/acme/cms/" .. slug,
-    sn.json.enc({
-      frontmatter = {
-        status = "published",
-        published_at = sn.time.now(),
-        published_by = reviewer
-      },
-      markdown = form.markdown
-    }),
-    {headers = {Authorization = "Bearer " .. token}})
-  if resp.status ~= 200 then
-    return {ok = false, error = "fcms write failed"}
-  end
-
-  -- Emit an event so other flows can react to the publication.
-  -- For example, a flow that purges the CDN cache, updates a sitemap,
-  -- or sends a notification to subscribers.
-  sentinel.emit("content.published", {
-    slug = slug,
-    title = entry.title,
-    published_by = reviewer
+  local resp = sn.http.post("https://api.stripe.com/v1/charges", {
+    auth = sn.secret.ref("stripe_api_key"),
+    headers = { ["Content-Type"] = "application/json" },
+    body = sn.json.encode({ amount = total, source = ctx.input.card_token }),
   })
+  if resp.status ~= 200 then
+    return { ok = false, error = "Payment failed", status = resp.status }
+  end
 
-  ctx.log("info", "Published content: " .. slug)
-  return {ok = true, slug = slug}
+  local charge = sn.json.decode(resp.body)
+  sn.db.exec("UPDATE carts SET status = ? WHERE id = ?", "completed", cart_id)
+  sn.event.emit("kf.acme.shop.order_completed", { cart_id = cart_id, charge_id = charge.id })
+
+  return { ok = true, charge_id = charge.id }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 ---
 
-### Docker Stack Integration Patterns
+### Content (`fcms`) and Compose Stack Patterns (Server)
 
-Sentinel orchestrates **Compose stacks** through the `/docker` HTTP API (`GET /docker`, `POST /docker/{stubs}/up`, `POST /docker/{stubs}/down`, logs). There is no Lua helper for starting ad-hoc containers. Use `/docker` for wp-central, Graphile dataplane, and other project compose files.
-
-#### Pattern: Compose stack up / down
-
-**When to use:** Bring a named stack up on a schedule or event, then stop it when the work is done. Examples include a dataplane stack, a WordPress origin, or a batch worker compose file registered with the harness.
-
-**Why this matters:** Stacks stay declared in compose YAML. The harness starts and stops them as a unit. Operators can also use the dashboard Docker controls.
+On NDX Sentinel Server, `fcms` content writes use HTTP `PUT /fcms/{ns}/{name}/{slug}` and Compose stack lifecycle uses `/docker/{stub}/up` and `/docker/{stub}/down` (both authenticated via `sn.secret.ref("harness_token")` to an allowlisted loopback origin).
 
 ```lua
--- fl/start-dataplane.lua
--- Starts the registered compose stack through the harness /docker API.
-triggers = {
-  cron("0 2 * * *", {tz = "UTC"})
-}
+-- acme.ops/fl/start-dataplane.lua
+return function(ctx)
+  sn.log.info("Bringing dataplane stack up...")
 
-function main(params)
-  ctx.log("info", "Bringing dataplane stack up...")
-
-  local token = ctx.secret("harness_token")
-  local resp = sn.http.post(
-    "http://127.0.0.1:8080/docker/dataplane/up",
-    "",
-    {headers = {Authorization = "Bearer " .. token}})
-
+  local resp = sn.http.post("http://127.0.0.1:8080/docker/dataplane/up", {
+    auth = sn.secret.ref("harness_token"),
+  })
   if resp.status ~= 200 then
-    ctx.log("error", "Stack up failed")
-    sentinel.emit("pipeline.failed", {status = resp.status})
-    return {ok = false, status = resp.status}
+    sn.log.error("Stack up failed: HTTP " .. tostring(resp.status))
+    sn.event.emit("kf.acme.ops.pipeline_failed", { status = resp.status })
+    return { ok = false, status = resp.status }
   end
 
-  ctx.log("info", "Dataplane stack started")
-  sentinel.emit("pipeline.started", {})
-  return {ok = true}
+  sn.log.info("Dataplane stack started")
+  sn.event.emit("kf.acme.ops.pipeline_started", {})
+  return { ok = true }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 ---
 
 ### Database Patterns
 
-Sentinel includes a built-in SQLite database for each SRE, accessible from flows through the `sn.db.*` API. These patterns address common data management challenges including transactional integrity, efficient pagination, and data migration.
-
 #### Pattern: Multi-Step Atomic Transaction
 
-**When to use:** When a flow needs to perform multiple database operations that must either all succeed or all fail together. The classic example is a financial transfer: debiting one account and crediting another must be atomic. If the credit fails, the debit must be rolled back.
-
-**Why this matters:** Without transactions, a failure between two related database operations leaves your data in an inconsistent state. Transactions guarantee atomicity (all-or-nothing), which is essential for maintaining data integrity in any workflow that modifies multiple records.
+`sn.db.transaction(fn)` automatically rolls back on any Lua error or context cancellation:
 
 ```lua
-function setup() end
-
-function main(params)
-  -- sn.db.transaction() wraps all enclosed operations in a database
-  -- transaction. If any operation throws an error (via error()), the
-  -- entire transaction is rolled back. If all operations succeed, the
-  -- transaction is committed.
-  local amount = params.amount
-  local from_account = params.from_account
-  local to_account = params.to_account
+return function(ctx)
+  local amount = ctx.input.amount
+  local from_account = ctx.input.from_account
+  local to_account = ctx.input.to_account
 
   sn.db.transaction(function()
-    -- Step 1: Debit the source account
-    sn.db.exec("UPDATE accounts SET balance = balance - ? WHERE id = ?",
-      {amount, from_account})
+    sn.db.exec("UPDATE accounts SET balance = balance - ? WHERE id = ?", amount, from_account)
 
-    -- Step 2: Verify the source account has sufficient funds.
-    -- This check happens INSIDE the transaction, so no other transaction
-    -- can modify the balance between our UPDATE and this SELECT.
-    local account_a = sn.db.query_one("SELECT * FROM accounts WHERE id = ?",
-      {from_account})
-    if account_a.balance < 0 then
-      -- Calling error() inside a transaction triggers a rollback.
-      -- The debit from Step 1 is undone, and the flow receives an error.
+    local account_a = sn.db.one("SELECT balance FROM accounts WHERE id = ?", from_account)
+    if not account_a or account_a.balance < 0 then
       error("Insufficient funds")
     end
 
-    -- Step 3: Credit the destination account
-    sn.db.exec("UPDATE accounts SET balance = balance + ? WHERE id = ?",
-      {amount, to_account})
-
-    -- Step 4: Create an audit trail
-    sn.db.exec("INSERT INTO transactions (from_id, to_id, amount) VALUES (?, ?, ?)",
-      {from_account, to_account, amount})
+    sn.db.exec("UPDATE accounts SET balance = balance + ? WHERE id = ?", amount, to_account)
+    sn.db.exec(
+      "INSERT INTO transactions (from_id, to_id, amount, created_at) VALUES (?, ?, ?, ?)",
+      from_account, to_account, amount, sn.clock.now()
+    )
   end)
 
-  ctx.log("info", "Transfer complete")
-  return {ok = true}
+  sn.log.info("Transfer complete")
+  return { ok = true }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
-#### Pattern: Pagination with Cursor
-
-**When to use:** When you need to return large result sets in manageable pages. This pattern is essential for any API endpoint that lists records, and is the recommended approach for flows that process large datasets incrementally.
-
-**Why this matters:** Returning thousands of records in a single response is slow, memory-intensive, and often unnecessary. Cursor-based pagination is more efficient than offset-based pagination for large datasets because it does not degrade in performance as you page deeper into the results. The cursor approach also handles insertions and deletions between pages correctly.
+#### Pattern: Cursor-Based Pagination
 
 ```lua
-function setup() end
-
-function main(params)
+return function(ctx)
   local page_size = 50
-  local cursor = params.cursor or "0"
+  local cursor = (ctx.input and ctx.input.cursor) or "0"
 
-  -- Query page_size + 1 rows. If we get more rows than page_size,
-  -- there are additional pages. The extra row tells us this without
-  -- needing a separate COUNT(*) query.
   local rows = sn.db.query(
     "SELECT * FROM orders WHERE id > ? ORDER BY id LIMIT ?",
-    {cursor, page_size + 1})
+    cursor, page_size + 1
+  )
 
   local has_more = #rows > page_size
   if has_more then
-    table.remove(rows)  -- Remove the sentinel row (not returned to caller)
+    table.remove(rows)
   end
 
-  -- The next cursor is the ID of the last row in the current page.
-  -- The caller passes this back as the cursor for the next page.
   local next_cursor = nil
   if has_more and #rows > 0 then
     next_cursor = rows[#rows].id
   end
 
-  return {
-    orders = rows,
-    next_cursor = next_cursor,
-    has_more = has_more
-  }
+  return { orders = rows, next_cursor = next_cursor, has_more = has_more }
 end
+```
 
-function cleanup() end
-function failed(err) end
+#### Pattern: Batch Processing in Transactions
+
+```lua
+return function(ctx)
+  local items = (ctx.input and ctx.input.items) or {}
+  local batch_size = 100
+
+  for i = 1, #items, batch_size do
+    local stop = math.min(i + batch_size - 1, #items)
+    sn.db.transaction(function()
+      for j = i, stop do
+        sn.db.exec(
+          "INSERT INTO processed (id, data) VALUES (?, ?)",
+          items[j].id, sn.json.encode(items[j])
+        )
+      end
+    end)
+    sn.log.info("Processed " .. tostring(stop) .. " of " .. tostring(#items) .. " items")
+  end
+
+  return { ok = true, total = #items }
+end
 ```
 
 ---
 
-### Error Handling Patterns
+### Error Handling and State Patterns
 
-Error handling is one of the most important aspects of building reliable automation workflows. External services fail, networks are unreliable, databases lock up, and inputs contain unexpected data. These patterns help you build flows that handle failures gracefully, recover when possible, and provide useful diagnostic information when they cannot.
-
-#### Pattern: Graceful Degradation
-
-**When to use:** If cached or default data gives an acceptable result during an external service failure, use this pattern.
-
-**Why this matters:** Cached data and default values can limit the effect of a dependency failure. They let a flow return useful results during an outage. For some user workflows, slightly stale data is preferable to an error.
+#### Pattern: Graceful Degradation with `sn.kv` Cache
 
 ```lua
-function setup() end
-
-function main(params)
-  -- Attempt to fetch fresh data from the external API.
-  -- The timeout prevents the flow from hanging if the API is unresponsive.
-  local resp = sn.http.get("https://api.example.com/data", {timeout_ms = 5000})
-
-  local data
-  if resp.status == 200 then
-    -- API is healthy. Use the fresh data and also cache it for future
-    -- fallback use. This keeps the cache up to date during normal operation.
-    data = sn.json.dec(resp.body)
-    sn.db.exec("INSERT OR REPLACE INTO data_cache (id, data, created_at) VALUES (?, ?, ?)",
-      {"latest", sn.json.enc(data), sn.time.now()})
-  else
-    -- API is unavailable. Log a warning (not an error, since we can recover)
-    -- and fall back to the most recent cached data.
-    ctx.log("warn", "API unavailable (HTTP " .. resp.status .. "), using cached data")
-    local cached = sn.db.query_one("SELECT * FROM data_cache ORDER BY created_at DESC")
-    if cached then
-      data = sn.json.dec(cached.data)
-    else
-      -- No cache available either. Use a safe default.
-      data = {status = "unavailable", note = "No cached data available"}
-    end
+return function(ctx)
+  local ok, resp = pcall(sn.http.get, "https://api.example.com/data", { timeout_ms = 5000 })
+  if ok and resp.status == 200 then
+    local data = sn.json.decode(resp.body)
+    sn.kv.set("latest_data", data, 3600)
+    return data
   end
 
-  return data
+  sn.log.warn("API unavailable, falling back to cached data")
+  local cached = sn.kv.get("latest_data")
+  if cached then
+    return cached
+  end
+  return { status = "unavailable", note = "No cached data available" }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
-#### Pattern: Exponential Backoff Retry
+#### Pattern: Exponential Backoff Retry with Structured Errors
 
-**When to use:** Use this pattern for external calls that can fail temporarily. Examples include network timeouts, HTTP 502/503/504 errors, rate limits, and brief outages. Retries with exponential backoff give the service time to recover.
-
-**Why this matters:** Simple immediate retries can make problems worse by flooding a struggling service with more requests. Exponential backoff (doubling the delay between each attempt) is a widely adopted best practice that balances recovery speed with system health. Many API providers explicitly recommend or require this pattern.
+Inspect `err.retryable` on capability errors and sleep with context-cancellable `sn.clock.sleep(ms)` (which advances virtually in deterministic tests):
 
 ```lua
-function setup() end
-
--- This is a reusable utility function you can include in any flow.
--- It wraps a function call with retry logic using exponential backoff.
--- The 'fn' parameter should be a function that returns a result on success
--- or calls error() on failure.
-function retry_with_backoff(fn, max_attempts)
+local function retry_with_backoff(fn, max_attempts)
   for attempt = 1, max_attempts do
     local ok, result = pcall(fn)
-
     if ok then
-      return result  -- Success on this attempt
+      return result
     end
-
-    if attempt < max_attempts then
-      -- Calculate delay: 1s, 2s, 4s, 8s, etc.
-      local delay = 2 ^ (attempt - 1)
-      ctx.log("warn", "Attempt " .. attempt .. " of " .. max_attempts ..
-        " failed: " .. tostring(result) .. ". Retrying in " .. delay .. "s")
-      sn.sleep(delay)
+    local retryable = type(result) == "userdata" and result.retryable
+    if attempt < max_attempts and retryable then
+      local delay_ms = (2 ^ (attempt - 1)) * 1000
+      sn.log.warn("Attempt " .. tostring(attempt) .. " failed (" .. tostring(result) .. "); retrying")
+      sn.clock.sleep(delay_ms)
     else
-      -- All attempts exhausted. Re-raise the error for the caller to handle.
-      ctx.log("error", "All " .. max_attempts .. " retry attempts failed")
+      sn.log.error("Operation failed: " .. tostring(result))
       error(result)
     end
   end
 end
 
-function main(params)
-  local result = retry_with_backoff(function()
-    local resp = sn.http.post("https://api.example.com/submit",
-      sn.json.enc(params.data),
-      {headers = {["Content-Type"] = "application/json"}})
-    if resp.status ~= 200 then
-      error("Request failed with HTTP " .. resp.status)
-    end
-    return sn.json.dec(resp.body)
-  end, 3)  -- Try up to 3 times
-
-  return {ok = true, result = result}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
----
-
-### Logging Patterns
-
-Effective logging is essential for understanding what your flows do, diagnosing problems when they occur, and auditing system behavior over time. Sentinel stores execution logs per-flow and makes them available through the `/lg` and `/ex/{id}/lg` API endpoints, as well as through the dashboard's log viewer. These patterns help you produce logs that are useful both during development and in production.
-
-#### Pattern: Structured Logging
-
-**When to use:** Add structured logs at key decisions in every flow. Include identifiers and values that let you trace an execution through the system.
-
-**Why this matters:** Log messages like "Processing order" are nearly useless when you have hundreds of concurrent executions. Structured messages like "Processing order ord_12345 for customer cust_678" let you quickly filter and trace a specific workflow instance. Including the execution ID in logs allows you to correlate messages across flows that are part of the same logical operation.
-
-```lua
-function setup() end
-
-function main(params)
-  -- Always include the relevant business identifiers in log messages.
-  -- These identifiers let you search and filter logs effectively.
-  ctx.log("info", "Processing order " .. params.order_id ..
-    " for customer " .. params.customer_id)
-
-  local result = sn.json.dec(sn.http.post("https://api.example.com/process",
-    sn.json.enc({order_id = params.order_id})).body)
-
-  -- Log the outcome with specific values, not just "success" or "failure".
-  -- Include the execution_id so this log entry can be correlated with
-  -- the execution record in the /ex API.
-  ctx.log("info", "Order status: " .. result.status ..
-    ", amount: $" .. result.amount / 100 ..
-    ", execution_id: " .. ctx.execution_id)
-
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-#### Pattern: Error Logging with Context
-
-**When to use:** Use this pattern for external calls, user input, and other operations that can fail. Wrap risky operations in pcall(). Log the context when an operation fails.
-
-**Why this matters:** An error message can lack enough context to explain a failure. Parameters, the failed step, and the execution ID help operators diagnose the cause.
-
-```lua
-function setup() end
-
-function main(params)
-  local ok, result = pcall(function()
-    return process_order(params.order_id)
-  end)
-
-  if not ok then
-    -- Log the error with all available context. This information
-    -- will appear in the execution logs accessible via /ex/{id}/lg
-    -- and in the dashboard's log viewer.
-    ctx.log("error", "Order processing failed: " .. tostring(result) ..
-      " (execution: " .. ctx.execution_id ..
-      ", order: " .. params.order_id .. ")")
-
-    -- Optionally emit an event for an alerting flow to pick up
-    sentinel.emit("flow.error", {
-      flow = "process-order",
-      error = tostring(result),
-      order_id = params.order_id
+return function(ctx)
+  local data = retry_with_backoff(function()
+    local resp = sn.http.post("https://api.example.com/submit", {
+      auth = sn.secret.ref("api_token"),
+      headers = { ["Content-Type"] = "application/json" },
+      body = sn.json.encode(ctx.input),
     })
-
-    return {ok = false, error = result}
-  end
-
-  return result
-end
-
-function cleanup() end
-function failed(err) end
-```
-
----
-
-### State Management Patterns
-
-Sentinel provides persistent state in the SQLite database that survives across executions, and all trigger types pass data to `main(params)` as a Lua table argument. Note that `ctx.set()` and `ctx.get()` are stubs (no-op / always return nil), so use local variables for within-execution state and the database for cross-execution state.
-
-#### Pattern: Execution State
-
-**When to use:** When you want to track the progress of a flow execution through its stages. Use local variables to track the current step within an execution and log the step on failure. For state visible through the API, store progress in the database.
-
-**Why this matters:** When a flow fails, knowing which step it was on is the first question you need answered. By tracking the step in a local variable and logging it in the `failed()` handler, you get this information automatically.
-
-```lua
-function setup() end
-
--- Track the current step in a module-level local so failed() can access it.
-local current_step = "init"
-
-function main(params)
-  -- Use a local variable to track execution progress. Update it
-  -- before each step so the failed() handler knows where it stopped.
-
-  current_step = "1_data_fetch"
-  local data = sn.http.get("https://api.example.com/data")
-
-  current_step = "2_validation"
-  validate_data(data)
-
-  current_step = "3_storage"
-  store_data(data)
-
-  current_step = "4_completion"
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err)
-  -- The current_step local tells you exactly which stage the flow
-  -- was in when the error occurred.
-  ctx.log("error", "Flow failed at step: " .. current_step ..
-    ", error: " .. tostring(err))
-end
-```
-
-#### Pattern: Session Management
-
-**When to use:** When you have a multi-flow workflow where separate flow executions need to share state. For example, a user login flow creates a session, and subsequent action flows need to reference that session. Since each flow execution gets its own `ctx`, you need a persistent mechanism (the database) to share state across executions.
-
-**Why this matters:** A user journey can span multiple flow executions. A user can log in, browse products, add items to a cart, and complete a purchase in separate flows. A session connects those executions.
-
-```lua
--- Flow 1: Start session
-triggers = {
-  event("user.login")
-}
-
-function main(params)
-  local session_id = sn.crypto.random_bytes(16)
-  local payload = params.event_payload
-
-  -- Persist the session in the database so other flows can find it.
-  -- The database is the only state that persists across flow executions.
-  sn.db.exec("INSERT INTO sessions (id, user_id, started_at) VALUES (?, ?, ?)",
-    {session_id, payload.user_id, sn.time.now()})
-
-  return {session_id = session_id}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-```lua
--- Flow 2: Use session
-triggers = {
-  event("user.action")
-}
-
-function main(params)
-  -- Look up the session from the database using the user_id
-  -- passed in the event payload.
-  local payload = params.event_payload
-  local session = sn.db.query_one("SELECT * FROM sessions WHERE user_id = ?",
-    {payload.user_id})
-
-  if not session then
-    return {ok = false, error = "No active session"}
-  end
-
-  -- Update last activity timestamp for session timeout tracking
-  sn.db.exec("UPDATE sessions SET last_activity = ? WHERE id = ?",
-    {sn.time.now(), session.id})
-
-  -- Continue with the workflow using the session context
-  return {ok = true}
-end
-
-function cleanup() end
-function failed(err) end
-```
-
----
-
-### Testing Patterns
-
-Testing your flows before deploying them to production is essential for reliability. These patterns cover techniques for isolating your flows from external dependencies during testing and for setting up reproducible test scenarios.
-
-#### Pattern: Mock External Services
-
-**When to use:** Use this pattern to test flow logic without live API calls. It limits API use during development. It also supports CI/CD without external services and tests with simulated failures.
-
-**Why this matters:** Tests that depend on external services are slow, unreliable, and often expensive. By pointing your flows at a mock server during testing, you get fast, deterministic tests that you can run anywhere. You can also simulate error conditions (timeouts, 500 errors, rate limits) that are difficult to trigger with real services.
-
-```lua
--- Point this at a mock in a test SRE. The Lua sandbox cannot read process environment.
-local API_URL = "https://api.example.com"
-
-function setup() end
-
-function main(params)
-  local resp = sn.http.get(API_URL .. "/status")
-  return sn.json.dec(resp.body)
-end
-
-function cleanup() end
-function failed(err) end
-```
-
-**Running tests with a mock:** keep a test SRE whose flows call `http://127.0.0.1:8081`. Start the mock server, then `sentinel harness start -p ./test-sre`. Do not inject mock URLs through process environment variables.
-
-#### Pattern: Database Fixtures
-
-**When to use:** When your flow depends on specific data being present in the database. Fixtures create a known starting state so that your tests are deterministic and reproducible.
-
-**Why this matters:** Tests with data from earlier runs can be fragile. Fixtures establish a known starting state and clean up afterward. This keeps one test's data from affecting another test.
-
-```lua
-function test_process_order()
-  -- Setup: Create the exact data this test needs. Do not rely on
-  -- data from other tests or previous runs.
-  sn.db.exec("INSERT INTO customers (id, name) VALUES (?, ?)",
-    {"cust_test", "Test Customer"})
-
-  sn.db.exec("INSERT INTO orders (id, customer_id, status) VALUES (?, ?, ?)",
-    {"ord_test", "cust_test", "pending"})
-
-  -- Execute: Run the function under test with known inputs
-  local result = process_order({order_id = "ord_test"})
-
-  -- Verify: Check that the result matches expectations
-  sn.test.ok(result.ok, "Should process order successfully")
-
-  -- Cleanup: Remove test data so it does not affect other tests.
-  -- In a transaction-based test framework, you could wrap the entire
-  -- test in a transaction and roll it back instead.
-  sn.db.exec("DELETE FROM orders WHERE id = ?", {"ord_test"})
-  sn.db.exec("DELETE FROM customers WHERE id = ?", {"cust_test"})
-end
-```
-
----
-
-### Performance Patterns
-
-When your flows process large datasets or make many external calls, performance becomes a concern. These patterns help you handle high-volume workloads efficiently within Sentinel's execution model.
-
-#### Pattern: Batch Processing
-
-**When to use:** When your flow needs to process many items (hundreds or thousands). Rather than inserting or processing items one at a time, batch processing groups them into chunks and processes each chunk in a transaction. This is dramatically faster for database operations because it reduces the number of transaction commits.
-
-**Why this matters:** SQLite (and most databases) have significant per-transaction overhead. Inserting 10,000 rows one at a time means 10,000 separate transactions, each with its own disk sync. Inserting them in batches of 100 means only 100 transactions, which can be 10-50x faster. Batching also reduces memory pressure because you only hold one batch in memory at a time.
-
-```lua
-function setup() end
-
-function main(params)
-  local items = params.items or {}
-  local batch_size = 100
-
-  -- Process items in batches of 100
-  for i = 1, #items, batch_size do
-    local batch = {}
-    for j = i, math.min(i + batch_size - 1, #items) do
-      table.insert(batch, items[j])
+    if resp.status >= 500 then
+      error("HTTP " .. tostring(resp.status))
     end
+    return sn.json.decode(resp.body)
+  end, 3)
 
-    process_batch(batch)
-
-    -- Log progress for long-running batch jobs
-    ctx.log("info", "Processed " .. math.min(i + batch_size - 1, #items) ..
-      " of " .. #items .. " items")
-  end
-
-  return {ok = true, total = #items}
+  return { ok = true, result = data }
 end
-
-function process_batch(batch)
-  -- Wrap the entire batch in a single transaction for performance.
-  -- All inserts in this batch either succeed together or fail together.
-  sn.db.transaction(function()
-    for _, item in ipairs(batch) do
-      sn.db.exec("INSERT INTO processed (id, data) VALUES (?, ?)",
-        {item.id, sn.json.enc(item)})
-    end
-  end)
-end
-
-function cleanup() end
-function failed(err) end
 ```
 
-#### Pattern: Connection Pooling
+#### Pattern: Structured Logging with Execution Correlation
 
-**When to use:** When your flow makes multiple HTTP requests to the same service in a loop. By reusing the same headers object and relying on HTTP keep-alive, you avoid the overhead of establishing a new TCP connection for each request.
-
-**Why this matters:** TCP connection setup (especially with TLS) adds significant latency to each request. Reusing connections through keep-alive can reduce per-request latency by 50-200ms. For a flow that makes 100 requests, that adds up to 5-20 seconds of saved time.
+Always include `ctx.id` and business identifiers in log lines so operators can trace runs via `/ex/{id}/lg` or `/v2/executions/{id}/logs`:
 
 ```lua
-function setup() end
+return function(ctx)
+  local order_id = ctx.input.order_id
+  sn.log.info("Processing order " .. tostring(order_id) .. " (exec=" .. ctx.id .. ")")
 
-function main(params)
-  -- Prepare shared headers once. The Connection: keep-alive header
-  -- tells the HTTP client to reuse the TCP connection across requests.
-  local headers = {
-    Authorization = "Bearer " .. ctx.secret("api_token"),
-    ["Content-Type"] = "application/json",
-    ["Connection"] = "keep-alive"
-  }
-
-  local ids = params.ids or {}
-  local results = {}
-
-  for _, id in ipairs(ids) do
-    local resp = sn.http.get("https://api.example.com/items/" .. id,
-      {headers = headers})
-    if resp.status == 200 then
-      table.insert(results, sn.json.dec(resp.body))
-    else
-      ctx.log("warn", "Failed to fetch item " .. id .. ": HTTP " .. resp.status)
-    end
+  local ok, result = pcall(sn.flow.call, "charge-order", { order_id = order_id })
+  if not ok then
+    sn.log.error("Order failed: " .. tostring(result) .. " (exec=" .. ctx.id .. ", order=" .. tostring(order_id) .. ")")
+    return { ok = false, error = tostring(result) }
   end
 
-  return {ok = true, results = results}
+  return { ok = true, result = result }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 ---
 
-### Summary
+### Deterministic Testing Patterns (`sre test`)
 
-These patterns cover the most common scenarios you will encounter when building automation workflows with Sentinel. The key principles across all patterns are:
+Both `sentinel sre test` and `snlite sre test` execute deterministic test suites through `internal/flowtest` with zero live sockets and zero real vault secrets.
 
-1. **Decouple with events.** Use events to connect flows rather than direct calls. This makes your system more modular and resilient.
-2. **Handle failures explicitly.** Every external call can fail. Use retries, fallbacks, and structured error logging to handle failures gracefully.
-3. **Use transactions for data integrity.** When multiple database operations must succeed together, wrap them in a transaction.
-4. **Log with context.** Include business identifiers, execution IDs, and step indicators in every log message.
-5. **Test in isolation.** Use mock services and database fixtures to make your tests fast, deterministic, and independent.
-6. **Batch for performance.** When processing large datasets, batch operations reduce transaction overhead dramatically.
-7. **Use WebSockets for real-time needs.** Push data to connected clients instead of having them poll.
+#### Pattern: Declarative Multi-Step Fixture (`test/charge.yaml`)
 
-A flow can combine several patterns. A webhook handler can use HMAC verification, retries with exponential backoff, structured logs, and batch processing. Each pattern addresses a separate need.
+```yaml
+name: charge-happy-path
+clock: "2026-12-24T00:00:00Z"
+secrets:
+  stripe_api_key: "stub-token"
+http:
+  - method: POST
+    url: "https://api.stripe.com/v1/charges"
+    status: 200
+    body: '{"id":"ch_123","status":"succeeded"}'
+steps:
+  - run: acme.billing/on-payment
+    input:
+      cart_id: "cart_1"
+      total: 2000
+      card_token: "tok_test"
+    expect:
+      result:
+        ok: true
+        charge_id: "ch_123"
+```
+
+#### Pattern: Lua Unit Test (`test/invoice_test.lua`)
+
+Each `test_*` function executes in a fresh isolated `LState` with a disposable in-memory SQLite database and `require()` bound to the kit's real `lib/*.lua` and `shared/*.lua` modules:
+
+```lua
+function test_invoice_create_and_fetch()
+  local invoice = require("invoice")
+  sn.db.exec("CREATE TABLE invoices (id TEXT PRIMARY KEY, amount REAL, customer_id TEXT, status TEXT, created_at TEXT)")
+
+  local id = invoice.create(4200, "cust_1")
+  local row = invoice.get(id)
+  assert(row ~= nil, "expected invoice row")
+  assert(row.amount == 4200, "expected amount 4200")
+end
+```
+
+Run all kit tests with:
+
+```bash
+sentinel sre test -p .
+# or with Companion:
+snlite sre test -p .
+```
 
 # Troubleshooting & FAQ
 
@@ -10829,7 +10030,7 @@ error: SYSTEM.ERROR - flow execution failed
    ```bash
    curl -s http://localhost:8080/ex/exec_abc123/lg
    ```
-   The logs show every `ctx.log()` call the flow made before it failed, which helps you identify which step failed and why.
+   The logs show every `sn.log.*` call the flow made before it failed, which helps you identify which step failed and why.
 
 3. **Enable debug logging for maximum detail:**
    ```bash
@@ -10845,7 +10046,7 @@ error: SYSTEM.ERROR - flow execution failed
 secret 'api_key' not found
 ```
 
-**Understanding the cause:** The flow called `ctx.secret("api_key")`, but the vault has no secret with that name. A wrong name or a missing secret causes this error.
+**Understanding the cause:** The flow referenced `sn.secret.ref("api_key")`, but the vault has no secret with that name (`secret.unavailable`). A wrong name or a missing secret causes this error.
 
 **Solutions:**
 
@@ -10902,9 +10103,11 @@ Examine each stage in sequence.
 5. **Check signature verification if HMAC is configured:**
    Note: HMAC verification is done automatically by the harness for webhook triggers with HMAC configured. If the signature is invalid, the request is rejected before your flow runs. To debug, examine the received signature header:
    ```lua
-   -- Webhook data arrives in main(params); HTTP headers are in ctx.req.headers
-   local sig_header = ctx.req.headers["x-hub-signature-256"]
-   ctx.log("info", "Received signature header: " .. (sig_header or "missing"))
+   -- Webhook data arrives in ctx.input; trigger details are in ctx.trigger
+   return function(ctx)
+     sn.log.info("Webhook trigger: " .. tostring(ctx.trigger and ctx.trigger.name or "unknown"))
+     return { ok = true }
+   end
    ```
 
 6. **Examine IP whitelist (CIDR) configuration.** If a whitelist is configured, make sure that it includes your source IP range. Requests from other IPs face silent rejection.
@@ -11436,7 +10639,7 @@ if user then
   local name = user.name
   -- proceed with name
 else
-  ctx.log("error", "User not found")
+  sn.log.error("User not found")
 end
 ```
 
@@ -11453,14 +10656,14 @@ error: attempt to concatenate a nil value
 ```lua
 -- WRONG: count might be nil
 local count = nil
-ctx.log("info", "Count: " .. count)  -- Error!
+sn.log.info("Count: " .. count)  -- Error!
 
 -- RIGHT: Provide a fallback value
 local count = nil
-ctx.log("info", "Count: " .. (count or "unknown"))
+sn.log.info("Count: " .. (count or "unknown"))
 
 -- Also RIGHT: Convert explicitly
-ctx.log("info", "Count: " .. tostring(count))  -- "Count: nil"
+sn.log.info("Count: " .. tostring(count))  -- "Count: nil"
 ```
 
 #### "bad argument to 'table.insert'"
@@ -11521,17 +10724,20 @@ No form found with stub: my-form
 
 **Solution:** The event name follows the pattern `kf.{namespace}.{kit-name}.{form-stub}`. For example, a form with stub `payment` in kit `acme.billing` emits the event `kf.acme.billing.payment`.
 
-```lua
-function setup()
-  -- The event name must match exactly: kf.{namespace}.{kit-name}.{form-stub}
-  event("kf.acme.billing.payment")
-end
+```yaml
+# acme.billing/fl/on-payment.yaml
+name: on-payment
+triggers:
+  - event: "kf.acme.billing.payment"
+```
 
-function main(params)
-  -- Form field values are available via ctx.fm.{stub}.{field}
-  local amount = ctx.fm.payment.amount
+```lua
+-- acme.billing/fl/on-payment.lua
+return function(ctx)
+  -- Submitted form fields arrive directly in ctx.input
+  local amount = ctx.input and ctx.input.amount
   -- process the submission
-  return {ok = true}
+  return { ok = true, amount = amount }
 end
 ```
 
@@ -12161,7 +11367,7 @@ logger.Error("vendor_delete_failed",
 - Use slog-style logging (key-value pairs, not printf format strings). This produces structured logs that are easy to parse and filter.
 - Include IDs and names that identify the entity and operation in each log entry.
 - Log errors with the `"error"` key so log aggregators can filter on it.
-- The CLI inherits the Runner's logger. The API has its own middleware logger for request-level events. Lua flows log through `ctx.log()` from the execution context.
+- The CLI inherits the Runner's logger. The API has its own middleware logger for request-level events. Lua flows log through `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`).
 
 ---
 
@@ -12446,24 +11652,19 @@ For public CMS pages that need edge caching, set cache headers in the Caddyfile 
 
 ```lua
 -- In your kit's render.lua page flow
-function setup() end
-
-function main(params)
-    local slug = params and params.slug
+return function(ctx)
+    local slug = ctx.input and ctx.input.slug
     local entry = sn.cms.get(slug)
     if not entry then
-        return {ok = false}
+        return { ok = false }
     end
 
     -- The Cache-Control header can be set at the Caddy layer
     -- using a Cloudflare Page Rule or Cache Rule, or in the
     -- response headers if your rendering system supports it.
 
-    return {ok = true, page = entry}
+    return { ok = true, page = entry }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 #### CMS API Endpoints -- Disable Caching
@@ -14905,7 +14106,7 @@ Use the Application Password for Sentinel automation.
 
 ### 7. Store the Credentials in the Sentinel Vault
 
-Store the WordPress integration credentials in the Sentinel vault so flows can retrieve them through `ctx.secret(...)`.
+Store the WordPress integration credentials in the Sentinel vault so flows can pass opaque credential handles through `sn.secret.ref(...)` to allowlisted `sn.http` calls.
 
 Harness WordPress REST vault keys:
 
@@ -14925,11 +14126,12 @@ If you prefer stdin:
 printf '%s' 'your application password here' | sentinel sre secret set wp:sn.wp-central:pass --stdin -p ./my-central
 ```
 
-Lua flows can then retrieve them with:
+Lua flows pass opaque destination-bound handles directly into `sn.http` (plaintext never enters Lua memory):
 
 ```lua
-local user = ctx.secret("wp:sn.wp-central:user")
-local pass = ctx.secret("wp:sn.wp-central:pass")
+local resp = sn.http.get("https://origin.example.com/wp-json/wp/v2/posts", {
+  auth = { ref = sn.secret.ref("wp:sn.wp-central:pass"), kind = "basic" },
+})
 ```
 
 Do not hardcode these values into `sentinel.yaml`, flow source, or git-tracked configuration files.
@@ -15541,9 +14743,14 @@ Paths below assume default `data_dir: ".sentinel"` in configuration (see `system
   config.json              # Harness infra config (required)
   auth.json                # Project-scoped SKM tokens (not ~/.sentinel/auth.json)
   state.db                 # Harness state SQLite (+ optional SQLCipher)
+  control.db               # Control v2 durable intent/execution ledger (SQLite; Companion + Server)
+  control.db.lock          # Sibling lock file for control.db (avoids macOS/BSD flock/fcntl SQLITE_BUSY)
+  control.json             # Optional Control v2 C3 approval policy (HMAC key + C3 flow list)
   vault.db                 # Secrets SQLite (created when vault passphrase set)
   cms.db                   # Markdown parse cache (bbolt) — rename to md-cache.db proposed
   harness-{port}.pid       # Daemon PID (per API port)
+  snlite.lock              # Companion single-instance lock file (0600)
+  identity.lock            # Companion license identity lock file (0600)
   marketplace-instance.json
   crash/                   # Safety / crash artifacts
   certs/                   # TLS material (if tls.enabled)
@@ -15572,7 +14779,9 @@ The repository root can also contain **`storage-points.local.json`** (gitignored
 | **config.json** | JSON | `sentinel sre init`, first harness start | `api.port`, tokens, TLS, `log`, `logging.rotation`, marketplace, smtp, ip_filters, mcp, `data_dir`, websocket | Harness, dashboard (read/write some keys) | Back up manually. No auto-rebuild. Wrong edit can block startup. |
 | **auth.json** | JSON | `sentinel login` | Project-scoped marketplace tokens | `sentinel login` / `logout` / `register` | Gitignored. Not `~/.sentinel/auth.json`. |
 | **state.db** | SQLite + WAL. Optional **SQLCipher** | `init`, harness start | Executions, logs index, triggers metadata, backup plans/runs, storage rows, and other state. RAG tables (`sentinel_rag_*`) remain. Built-in AI is on hold. | Core harness, backup manager, RAG | `/bk` file backup. `encrypt_db` needs passphrase. **Do not Litestream** (sn2 policy). |
-| **vault.db** | SQLite + WAL. **AES-256-GCM values** | `init` (if passphrase), first secret write | Encrypted secrets, including flow secrets and Postgres URLs | Vault API `/sc`, `ctx.secret`, pgmanager | File backup. Wrong passphrase = empty DB appearance. Not SQLCipher file encryption. |
+| **control.db** | SQLite (`0600`, `O_NOFOLLOW`) | First `/v2/*` start (Server & Companion) | Durable Control v2 intent-before-dispatch ledger, idempotency receipts, and consumed C3 approval records | `internal/control`, `/v2/*` | Paired with sibling `control.db.lock` to avoid macOS/BSD flock/fcntl `SQLITE_BUSY`. Back up cleanly; do not share across hosts. |
+| **control.json** | JSON (`0600`) | Operator / test provisioning | Optional Control v2 approval policy (`key` >= 32 bytes HMAC key, `c3` flow allowlist requiring approval envelopes) | `internal/control`, `POST /v2/operations` | Keep mode `0600`. Missing/invalid keys fail C3 approval checks closed (`DENIED`). |
+| **vault.db** | SQLite + WAL. **AES-256-GCM values** | `init` (if passphrase), first secret write | Encrypted secrets, including opaque flow secrets and Postgres URLs | Vault API `/sc`, `sn.secret.ref`, pgmanager | File backup. Wrong passphrase = empty DB appearance. Not SQLCipher file encryption. |
 | **cms.db** | **bbolt** | `init`, harness start (`OpenContentCache`) | Derived fcms content and render cache. The filename `cms.db` is historical. | `internal/cms` builder, watcher, `/fcms` handlers | Safe to delete. The next start rebuilds the cache from kit `ct/` Markdown. |
 | **harness-{port}.pid** | text | `sentinel harness start --daemon` | CLI/service discovery (`sentinel ps`, stop) | Process management only | Regenerated. Safe to remove if process dead. |
 | **marketplace-instance.json** | JSON | First occupy / marketplace use | Stable Ed25519 instance identity for SKM | `internal/marketplace` | Do not delete casually if licensed instance bound to ID. |
@@ -15585,7 +14794,7 @@ The repository root can also contain **`storage-points.local.json`** (gitignored
 | **archive/** | `.db` snapshots | Log rotation configuration | Archived DB copies per `logging.rotation.archive_path` | Configuration `logging.rotation.archive_path` | Optional git sync if `include_backups` in sentinel.yaml git configuration. |
 | **backups/** | Archives and dumps, including tar.gz | Backup manager runs | Local retention before optional upload to storage points | `/bk` API, cron plans | Can re-download from object storage if uploaded. |
 | **data/{ns}.{name}.db** | SQLite + WAL | Kit first DB use / schema apply | Kit-isolated `sn.db.*` data | Kit flows, `KitDatabaseManager` | Kit backup through `/bk` or care plans. **Litestream candidate (sn2, edge only)**. |
-| **data/pg_connections.json** | JSON | Dashboard / API add connection | Names + vault secret refs for Postgres pools | `ctx.pg`, pgmanager | Recreate from dashboard. Secrets in vault. |
+| **data/pg_connections.json** | JSON | Dashboard / API add connection | Names + vault secret refs for Postgres pools | `sn.db.open(name)`, pgmanager | Recreate from dashboard. Secrets in vault. |
 | **data/uploads/** | binary | Form submissions | Uploaded files (`fm.{uuid}…`) | Forms system | Orphan risk if DB rows deleted without cleanup. |
 | **cache/responses/** | files | Form static cache | Cached form responses (TTL) | Forms `static-cache-ttl` | Safe to purge. Regenerates. |
 
@@ -15593,7 +14802,7 @@ The repository root can also contain **`storage-points.local.json`** (gitignored
 
 ### `cms.db` vs future flat-file CMS
 
-Today **`cms.db` is only a markdown parse cache** (bbolt buckets: kit → slug → JSON `CacheEntry`). Source of truth remains git-tracked `md/` (and `ct/` for content trees). The harness rebuilds cache through `BuildCache` on startup and invalidates on file watch.
+Today **`cms.db` is only a markdown parse cache** (bbolt buckets: kit → slug → JSON `CacheEntry`). Source of truth remains git-tracked `ct/` Markdown content trees. The harness rebuilds cache through `BuildCache` on startup and invalidates on file watch.
 
 A future **flat-file CMS** (fast, git-native pages) is a separate proposal:
 
@@ -16619,8 +15828,8 @@ Sentinel separates two concerns:
 
 | Layer | Location | Role |
 |-------|----------|------|
-| **Harness** | This repo (`internal/*`, compiled binary) | Runtime engine: API, Lua VM, triggers, vault, state, kit discovery |
-| **SRE** (Sentinel Runtime Environment) | External project directory (`-p`) | Git-tracked kits, flows, connectors, `sentinel.yaml` |
+| **Harness** | This repo (`internal/*`, compiled Server `snprod`/`sndev` or Companion `snlite`/`snlitedev` binary) | Runtime engine: HTTP API, Control v2 (`/v2/*`), unified Lua runtime (`flowcatalog`/`flowrun`/`capabilities`/`flowtest`), triggers, vault, state, kit discovery |
+| **SRE** (Sentinel Runtime Environment) | External project directory (`-p`) | Git-tracked kits (`fl/`, `lib/`, `test/`, `fm/`, `pg/`, `tp/`, `pb/`, `ct/`), `shared/`, `sentinel.yaml` |
 
 **1:1 deployment:** one harness process serves exactly one SRE. There is no multi-tenant mode or shared worker pool.
 
@@ -16640,10 +15849,11 @@ The dashboard is a standalone process that proxies HTTP to the harness and maint
 ### Entry points and CLI layer
 
 ```
-cmd/sentinel/main.go  →  commands.Execute()
+cmd/sentinel/main.go  →  commands.Execute()   # NDX Sentinel Server (snprod, sndev)
+cmd/snlite/main.go    →  companion runtime    # NDX Sentinel Companion (snlite, snlitedev)
 ```
 
-All commands live under [cmd/sentinel/commands/](https://github.com/ndx-au/sentinel/tree/main/cmd/sentinel/commands). Important groups:
+Server commands live under [cmd/sentinel/commands/](https://github.com/ndx-au/sentinel/tree/main/cmd/sentinel/commands); Companion entry points live under [cmd/snlite/](https://github.com/ndx-au/sentinel/tree/main/cmd/snlite) and share `internal/flowcatalog`, `internal/flowrun`, `internal/capabilities`, `internal/flowtest`, `internal/fsroot`, and `internal/control` while excluding Server-only packages (`pgx/v5`, AWS SDK, Docker, CMS, dashboard, MCP, and NDX-IP mesh) at compile time. Important groups:
 
 | Command group | Purpose | Long-running? |
 |---------------|---------|---------------|
@@ -16869,61 +16079,32 @@ Colon IDs in HTTP (`/fl/{ns}-{name}:{flow}`) are a legacy fallback.
 
 ---
 
-### Flow execution path
+### Flow execution path (unified M7 Lua runtime)
 
-[internal/flows/manager.go](https://github.com/ndx-au/sentinel/blob/main/internal/flows/manager.go) bridges the HTTP API to gopher-lua execution and state persistence.
+NDX Sentinel executes Lua flows through one shared runtime across both Server (`snprod`, `sndev`) and Companion (`snlite`, `snlitedev`):
 
-```mermaid
-sequenceDiagram
-  participant API as Gateway
-  participant FM as FlowManager
-  participant Pool as LStatePool
-  participant Lua as gopher_lua
-  participant SM as StateManager
+- [`internal/flowcatalog/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowcatalog) — zero-Lua discovery of `fl/*.lua`, optional `fl/*.yaml` sidecars (triggers, limits, input schemas, required capabilities), `lib/*.lua`, and `shared/*.lua`, compiled once per immutable catalog generation into shared `*lua.FunctionProto` values.
+- [`internal/flowrun/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowrun) — allocates a fresh, allowlisted sandboxed `LState` per invocation and per nested `sn.flow.call()`, injecting data-only `ctx` (`id`, `flow`, `kit`, `input`, `trigger`, `meta`), `sn.log.*`, and generation-pinned `require()`.
+- [`internal/capabilities/`](https://github.com/ndx-au/sentinel/tree/main/internal/capabilities) — implements the portable `sn.*` capability surface (`sn.json`, `sn.base64`, `sn.clock`, `sn.crypto`, `sn.http` with default-deny egress, `sn.fs` via `internal/fsroot`, `sn.db`, `sn.kv`, opaque destination-bound `sn.secret.ref`, `sn.event.emit`, `sn.flow.call`, and `sn.mail.send` via `internal/smtputil`).
+- [`internal/flowtest/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowtest) — deterministic `sre test` runner for `test/*.yaml` fixtures and `test/*_test.lua` unit tests with virtual clocks, stubbed HTTP/secrets, and disposable in-memory SQLite.
+- [`internal/flows/manager.go`](https://github.com/ndx-au/sentinel/blob/main/internal/flows/manager.go) — Server bridge between HTTP/triggers, `flowrun.Engine`, execution admission, and state persistence.
 
-  API->>FM: RunFlow
-  FM->>Pool: Get LState
-  FM->>Lua: sandbox + sn.* + ctx.*
-  FM->>Lua: setup / main / cleanup
-  FM->>SM: persist execution + logs
-  FM->>Pool: Put LState
+Legacy `internal/connectors`, `internal/modules`, `internal/luavm/pool.go`, `cn/`, `md/`, and `setup()`/`main()`/`cleanup()` lifecycle hooks are retired. Every flow file returns one function:
+
+```lua
+return function(ctx)
+  sn.log.info("running " .. ctx.flow)
+  return { ok = true }
+end
 ```
 
-#### Lua injection points (set in bootstrap)
+#### Sandbox and isolation guarantees
 
-| Hook | Registered by | Purpose |
-|------|---------------|---------|
-| `SetLuaStateSetup` | `orch.RegisterLuaState(L)` | Global `sn.*` primitives (including HTTP, JSON, and DB schema) |
-| `SetLuaFlowSetup` | Per-flow closures | Kit DB, CMS, WebSocket APIs scoped to flow's kit |
-| `SetCtxSetup` | Bootstrap closure | `ctx.secret`, `ctx.pg`, `ctx.project_config`, `ctx.keyhole`, `ctx.cache` |
-| `SetTriggerSync` | `FlowTriggerSync` | Sync Lua `triggers` table on flow load |
-| `SetTriggerHelperRegistrar` | `triggers.RegisterTriggerHelpers` | Trigger helper functions in VM |
-| `SetEventBus` | EventBus instance | `sentinel.emit()` from flows |
-| `SetWSManager` | WSManager | Execution lifecycle WS events |
-| `SetLicenseGate` | LicenseManager | Block execution when unlicensed (prod) |
-| `SetFSEnforcer` | fsaccess.Enforcer | Filesystem write policy for file connector |
+- Each invocation opens only an explicit allowlist of safe Lua standard libraries (`load`, `loadstring`, `loadfile`, `dofile`, `os`, `io`, `debug`, `module`, `collectgarbage`, `setfenv`, `getfenv`, `newproxy`, and unrestricted `package` searchers are removed).
+- Every invocation and nested `sn.flow.call()` runs in a fresh `LState` (never pooled across calls) with inherited cancellation, earliest deadline, intersected authority, and decremented recursion depth.
+- Plaintext secrets never enter Lua memory; `sn.secret.ref(name)` yields an immutable opaque Go userdata handle resolved only inside host transports (`sn.http`, `sn.mail`) after destination allowlist verification.
 
-#### Lua VM pool security
-
-[internal/luavm/pool.go](https://github.com/ndx-au/sentinel/blob/main/internal/luavm/pool.go):
-
-- `SkipOpenLibs: true` — only safe standard libraries are opened manually.
-- One `LState` per execution — gopher-lua states are **not goroutine-safe**.
-- Pool reuses states after stack cleanup through `Put()`.
-
-#### Flow lifecycle hooks
-
-Required hooks (`VerifyHooks`): `setup`, `main`, `cleanup`. Optional: `failed` (auto no-op), `timeout()`.
-
-| Function | When called |
-|----------|-------------|
-| `setup()` | Before `main`, once per execution (required) |
-| `main()` | Primary work (required) |
-| `failed(err)` | On setup/main error (optional; auto no-op) |
-| `timeout()` | When execution hits the deadline (optional) |
-| `cleanup()` | Always last, including after `failed` on error (required) |
-
-Triggers (cron, webhook, event, form, manual) all converge on the same execution path through FlowManager.
+Triggers (cron, webhook, event, form, manual) are declared in `fl/<name>.yaml` sidecars (zero Lua executed during discovery/sync) and all converge on the same `flowrun.Engine` execution path.
 
 ---
 
@@ -16983,11 +16164,11 @@ Package: [internal/triggers/](https://github.com/ndx-au/sentinel/tree/main/inter
 | `Scheduler` | Cron jobs through robfig/cron. Also hosts system maintenance jobs |
 | `WebhookRouter` | HTTP POST ingress. HMAC/bearer auth, rate limits |
 | `EventBus` | Pattern-matched pub/sub. Used by forms, WS, phone-home |
-| `FlowTriggerSync` | Reads Lua `triggers` table when flows load. Syncs to registry |
+| `FlowTriggerSync` | Reads declarative `fl/*.yaml` sidecars when flows load (zero Lua executed). Syncs to registry |
 
 Trigger types: **cron**, **webhook**, **event**, **manual**, **form**.
 
-Flow-defined triggers live in Lua (`triggers = { cron()/webhook()/event() }`). `FlowTriggerSync` prevents import cycles between `flows` and `triggers` packages through interfaces.
+Flow-defined triggers live in declarative `fl/<name>.yaml` sidecars. `internal/triggers` has zero Lua imports.
 
 ---
 
@@ -17020,6 +16201,7 @@ Cross-reference [The `.sentinel/` directory](/sentinel-directory) for operator-f
 | Artifact | Package | Resolved path |
 |----------|---------|---------------|
 | Executions, triggers, audit, AI policy | `state` | `{data_dir}/state.db` |
+| Control v2 durable ledger & C3 approvals | `control` | `{data_dir}/control.db` (+ `control.db.lock`, `control.json`) |
 | Secrets | `vault` | `{data_dir}/vault.db` (AES-256-GCM) |
 | CMS parsed cache | `cms` | `{data_dir}/cms.db` |
 | Form response cache | `forms` / `cache` | `{data_dir}/cache/responses` |
@@ -17031,9 +16213,9 @@ Cross-reference [The `.sentinel/` directory](/sentinel-directory) for operator-f
 
 Kit-scoped SQLite databases live at `{projectRoot}/.sentinel/data/{ns}.{name}.db` and are managed by `kit.KitDatabaseManager`. The loader discovers data definitions from kit `dd/`, not `db/`.
 
-Triggers are Lua tables (`triggers = { cron()/webhook()/event() }`), not YAML under `tp/`. `tp/` is Go HTML templates.
+Triggers are declared in `fl/<name>.yaml` sidecars, not under `tp/`. `tp/` is Go HTML templates.
 
-`ctx.cache` (page invalidation) and `ctx.fs` (FS Control) exist on the flow context.
+Workspace-confined file access runs through `sn.fs.*` backed by `internal/fsroot`.
 
 ---
 
@@ -17045,8 +16227,8 @@ Monitored changes inside kit directories:
 
 | Path pattern | Action |
 |--------------|--------|
-| `fl/*.lua` | Flow hot-reload |
-| `cn/`, `md/` | Component reload + skill twin spawn |
+| `fl/*.lua`, `fl/*.yaml` | Flow and sidecar catalog reload |
+| `lib/`, `shared/` | Lua library catalog reload |
 | `fm/` | Form YAML reload |
 | `pg/`, `tp/` | Page/template reload |
 | `ct/` | CMS content cache rebuild |
@@ -17088,9 +16270,18 @@ SRE-wide reload is also available through `POST /hl/reload` and `SIGUSR1` to the
 
 [internal/docker/](https://github.com/ndx-au/sentinel/tree/main/internal/docker) manages compose stacks from templates in [internal/static/docker-templates/](https://github.com/ndx-au/sentinel/tree/main/internal/static/docker-templates). Exposed through `/docker` API routes and dashboard.
 
-#### FS Control
+#### Control v2 & Companion (`internal/control`, `internal/companion`, `internal/localapi`, `internal/localnet`)
 
-[internal/fsaccess/](https://github.com/ndx-au/sentinel/tree/main/internal/fsaccess) — policy enforcer for file connector writes. Policies stored in state DB. Exposed through `/fs/pl` API and `ctx.fs` Lua binding.
+- [`internal/control/`](https://github.com/ndx-au/sentinel/tree/main/internal/control) — edition-independent `/v2/*` HTTP contract, durable SQLite intent-before-dispatch ledger (`control.db` + sibling `control.db.lock`), and HMAC-SHA256 C3 approval enforcement.
+- [`internal/companion/`](https://github.com/ndx-au/sentinel/tree/main/internal/companion), [`internal/localapi/`](https://github.com/ndx-au/sentinel/tree/main/internal/localapi), and [`internal/localnet/`](https://github.com/ndx-au/sentinel/tree/main/internal/localnet) — lightweight Companion runtime (`cmd/snlite`) enforcing literal loopback or `0600` Unix socket binding only, with outbound HTTPS allowlisting and opaque vault secrets.
+
+#### NDX-IP mesh operations (`internal/mesh`)
+
+[`internal/mesh/`](https://github.com/ndx-au/sentinel/tree/main/internal/mesh) — optional sovereign post-quantum IPv6 ULA overlay (`github.com/ndx-au/ndx-ip`) serving `/ops/v1/*` on Server, supporting Mode 0/1/2 streams, multi-endpoint `directory_urls` failover, NAT relay failover, and `broker_socket` delegation to `ndx-netd`.
+
+#### Workspace filesystem confinement (`internal/fsroot`, `internal/fsaccess`)
+
+[`internal/fsroot/`](https://github.com/ndx-au/sentinel/tree/main/internal/fsroot) enforces pure-stdlib rooted, symlink-safe kit read-only and workspace read-write I/O for `sn.fs.*`. [`internal/fsaccess/`](https://github.com/ndx-au/sentinel/tree/main/internal/fsaccess) enforces optional policy controls exposed through `/fs/pl`.
 
 #### Git sync
 
@@ -17163,7 +16354,11 @@ Before modifying routes in `gateway.setupRoutes()`, pause and confirm with maint
 | Kit loading | [internal/orchestrator/registry.go](https://github.com/ndx-au/sentinel/blob/main/internal/orchestrator/registry.go) |
 | Kit discovery | [internal/kit/discover.go](https://github.com/ndx-au/sentinel/blob/main/internal/kit/discover.go), [loader.go](https://github.com/ndx-au/sentinel/blob/main/internal/kit/loader.go) |
 | Hot reload | [internal/orchestrator/project_watcher.go](https://github.com/ndx-au/sentinel/blob/main/internal/orchestrator/project_watcher.go) |
-| Lua pool | [internal/luavm/pool.go](https://github.com/ndx-au/sentinel/blob/main/internal/luavm/pool.go) |
+| Flow catalog & runtime | [internal/flowcatalog/](https://github.com/ndx-au/sentinel/tree/main/internal/flowcatalog), [internal/flowrun/](https://github.com/ndx-au/sentinel/tree/main/internal/flowrun) |
+| Portable capabilities | [internal/capabilities/](https://github.com/ndx-au/sentinel/tree/main/internal/capabilities), [internal/fsroot/](https://github.com/ndx-au/sentinel/tree/main/internal/fsroot) |
+| Control v2 ledger | [internal/control/ledger.go](https://github.com/ndx-au/sentinel/blob/main/internal/control/ledger.go), [http.go](https://github.com/ndx-au/sentinel/blob/main/internal/control/http.go) |
+| Companion runtime | [cmd/snlite/main.go](https://github.com/ndx-au/sentinel/blob/main/cmd/snlite/main.go), [internal/companion/](https://github.com/ndx-au/sentinel/tree/main/internal/companion) |
+| NDX-IP mesh | [internal/mesh/](https://github.com/ndx-au/sentinel/tree/main/internal/mesh) |
 | Configuration | [internal/config/config.go](https://github.com/ndx-au/sentinel/blob/main/internal/config/config.go) |
 | Dashboard | [internal/dashboard/server.go](https://github.com/ndx-au/sentinel/blob/main/internal/dashboard/server.go) |
 
@@ -18635,7 +17830,7 @@ The foundational skill in the library is **`sn-skill-creator`** (`skills/sn-skil
 1. **Discovering the live Sentinel environment** — reading MCP resources (`sentinel://kits`, `sentinel://flows`, `sentinel://harness/status`) or inspecting local SRE files.
 2. **Splitting judgment from procedural work** — deciding what stays in `SKILL.md` versus what becomes a kit (`fl/`, `cn/`, `md/`, `fm/`, `events.yaml`).
 3. **Selecting the invocation surface** — MCP (`flow_run`, `event_emit`), HTTP API (`POST /fl/{ns}.{name}/{flow}/run`, `GET /ex/{id}`, `GET /ex/{id}/lg`), Webhooks (`/wh/*`), Triggers (`cron`, `webhook`, `event`, `form`), or CLI (`sentinel sre flow run`).
-4. **Enforcing security & public-safety boundaries** — vault-only secrets (`ctx.secret`), `.sentinel/execution-policy.json` and `sentinel approvals`, least-privilege MCP risk classes, and zero leakage of internal operational details.
+4. **Enforcing security & public-safety boundaries** — opaque vault secrets (`sn.secret.ref`), `.sentinel/execution-policy.json` and `sentinel approvals`, least-privilege MCP risk classes, and zero leakage of internal operational details.
 5. **Validating & testing** — running `sentinel sre validate`, `sentinel sre test`, and `python3 tools/validate_skills.py`.
 
 ---
@@ -19298,7 +18493,7 @@ environment files, or files under skill/twin instruction directories. An
 actual operation, path, content and append mode. Ordinary data-file grants retain
 their configured behavior, as do ordinary trusted operator flows.
 
-This protection applies at the native FS Control effect used by `ctx.fs` and the
+This protection applies at the native workspace confinement and FS Control layer used by `sn.fs.*` and the
 file connector. It does not cover every persistent source API,
 MCP administrative action or operating-system file link. Continue to restrict
 those boundaries separately. A model request is refused while an action admitted

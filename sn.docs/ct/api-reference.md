@@ -1541,7 +1541,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/fm
 
 ## Secrets
 
-Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM encryption at rest). They are used to store API tokens, passwords, and other sensitive values that flows access through `ctx.secret("name")` in Lua.
+Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM encryption at rest). They store API tokens, passwords, and other sensitive values that flows reference via opaque destination-bound handles (`sn.secret.ref("name")`) in Lua; plaintext secret bytes never enter Lua memory.
 
 ### List Secrets
 
@@ -1598,7 +1598,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `name` | string | yes | Secret name (used in `ctx.secret("name")`) |
+| `name` | string | yes | Secret name (referenced via `sn.secret.ref("name")`) |
 | `value` | string | yes | Secret value (encrypted at rest) |
 | `description` | string | no | Human-readable description |
 | `tags` | array | no | Tags for organization |
@@ -1616,7 +1616,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 DELETE /sc/{name}
 ```
 
-Permanently deletes a secret from the vault. Any flow that calls `ctx.secret("name")` for this secret will fail after deletion.
+Permanently deletes a secret from the vault. Any flow that references `sn.secret.ref("name")` for this secret will fail (`secret.unavailable`) after deletion.
 
 **When to use:** Removing decommissioned credentials, cleaning up test secrets.
 
@@ -1659,7 +1659,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 **GET Response:**
 ```json
 {
-  "src": "function setup()\n  -- setup code\nend\n\nfunction main()\n  ctx.log(\"info\", \"Hello\")\nend",
+  "src": "return function(ctx)\n  sn.log.info(\"Hello\")\n  return { ok = true }\nend",
   "etag": "abc123def456"
 }
 ```
@@ -1669,7 +1669,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 curl -X PUT -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "src": "function setup()\nend\n\nfunction main()\n  ctx.log(\"info\", \"Updated\")\nend",
+    "src": "return function(ctx)\n  sn.log.info(\"Updated\")\n  return { ok = true }\nend",
     "etag": "abc123def456"
   }' \
   http://localhost:8080/src/sn.core-agent/fl/assistant.lua
@@ -2370,7 +2370,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ## PostgreSQL Connections
 
-Manage PostgreSQL connection pools. These pools are used by Lua flows through `ctx.pg("name")`.
+Manage PostgreSQL connection pools. These pools are opened in Server Lua flows through `sn.db.open("name")`.
 
 ### List PostgreSQL Connections
 
@@ -2907,6 +2907,65 @@ In that case preflight `OPTIONS` returns `204 No Content`. With the default unwi
 
 6. **Use the health endpoint for monitoring.** The `/hl` endpoint provides component-level health status. Use it as a Kubernetes liveness probe or in monitoring dashboards. A `status` of `"degraded"` indicates at least one component is unhealthy.
 
-7. **Store all credentials in the vault.** Never hardcode API tokens, passwords, or keys in flow source code. Use `POST /sc` to store them in the vault and access them through `ctx.secret("name")` in Lua.
+7. **Store all credentials in the vault.** Never hardcode API tokens, passwords, or keys in flow source code. Use `POST /sc` to store them in the vault and reference them via opaque `sn.secret.ref("name")` handles in Lua (`sn.http` / `sn.mail`).
 
 8. **Prefer multiplexed WebSocket for multi-channel clients.** For multiple channels, use the `/ws` endpoint with envelopes. Avoid separate `/ws/{channel}` connections for each channel.
+
+---
+
+## Control v2 API (`/v2/*`)
+
+Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** (`snlite`, `snlitedev`) expose the same authenticated Control v2 contract under `/v2/*`, backed by a durable SQLite intent-before-dispatch ledger (`.sentinel/control.db`, locked via sibling `.sentinel/control.db.lock`).
+
+### Endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, and authenticated `principal`. |
+| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (`execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`, `approval.server_validation`). |
+| `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
+| `GET` | `/v2/health/ready` | Readiness probe verifying the durable ledger database is reachable (`{"ok": true}`). |
+| `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
+| `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
+| `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
+| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. |
+| `GET` | `/v2/executions/{id}` | Reads durable execution state and receipt by `execution_id`. |
+| `GET` | `/v2/executions/{id}/logs` | Returns structured execution logs (`level`, `msg`) for `execution_id`. |
+
+### `POST /v2/operations` Request Schema
+
+Unknown JSON fields are rejected (`DisallowUnknownFields`).
+
+```json
+{
+  "operation_id": "op-20261224-001",
+  "kit": "acme.crm",
+  "flow": "sync-contact",
+  "input": { "email": "ada@example.com" },
+  "revision": "optional-pinned-git-sha",
+  "causation_id": "optional-parent-id",
+  "class": "C2",
+  "approval": {
+    "approval_id": "apr-001",
+    "operation_id": "op-20261224-001",
+    "intent_digest": "<sha256-hex>",
+    "approver": "ops-lead",
+    "channel": "control-ui",
+    "expires_unix": 1798300000,
+    "signature": "<hmac-sha256-hex>"
+  }
+}
+```
+
+### Control v2 Error Codes
+
+| Code | Meaning |
+|------|---------|
+| `DENIED` | Unauthenticated principal, invalid/expired/replayed approval signature, or insufficient policy key (`< 32` bytes). |
+| `APPROVAL_REQUIRED` | Consequence class `C3` (or flow listed in `.sentinel/control.json`) called without a valid `approval` envelope. |
+| `INTENT_CONFLICT` | Reused `operation_id` with different intent (`kit`, `flow`, `input`, or `revision`), or mismatched approval digest/operation ID. |
+| `OUTCOME_UNCERTAIN` | Interrupted execution reopened after a crash; automatic redispatch is blocked. |
+| `STALE_AUTHORITY` | Ledger unavailable or pinned `revision` mismatch. |
+| `NOT_FOUND` | Unknown `operation_id` or `execution_id`. |
+| `INVALID_REQUEST` | Malformed JSON or unknown request field. |
+| `UNSUPPORTED` | Edition does not support the requested surface (for example, dynamic `/tr` writes on Companion return HTTP `501` with `UNSUPPORTED`). |

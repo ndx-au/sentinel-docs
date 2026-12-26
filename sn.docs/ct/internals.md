@@ -24,8 +24,8 @@ Sentinel separates two concerns:
 
 | Layer | Location | Role |
 |-------|----------|------|
-| **Harness** | This repo (`internal/*`, compiled binary) | Runtime engine: API, Lua VM, triggers, vault, state, kit discovery |
-| **SRE** (Sentinel Runtime Environment) | External project directory (`-p`) | Git-tracked kits, flows, connectors, `sentinel.yaml` |
+| **Harness** | This repo (`internal/*`, compiled Server `snprod`/`sndev` or Companion `snlite`/`snlitedev` binary) | Runtime engine: HTTP API, Control v2 (`/v2/*`), unified Lua runtime (`flowcatalog`/`flowrun`/`capabilities`/`flowtest`), triggers, vault, state, kit discovery |
+| **SRE** (Sentinel Runtime Environment) | External project directory (`-p`) | Git-tracked kits (`fl/`, `lib/`, `test/`, `fm/`, `pg/`, `tp/`, `pb/`, `ct/`), `shared/`, `sentinel.yaml` |
 
 **1:1 deployment:** one harness process serves exactly one SRE. There is no multi-tenant mode or shared worker pool.
 
@@ -45,10 +45,11 @@ The dashboard is a standalone process that proxies HTTP to the harness and maint
 ## Entry points and CLI layer
 
 ```
-cmd/sentinel/main.go  →  commands.Execute()
+cmd/sentinel/main.go  →  commands.Execute()   # NDX Sentinel Server (snprod, sndev)
+cmd/snlite/main.go    →  companion runtime    # NDX Sentinel Companion (snlite, snlitedev)
 ```
 
-All commands live under [cmd/sentinel/commands/](https://github.com/ndx-au/sentinel/tree/main/cmd/sentinel/commands). Important groups:
+Server commands live under [cmd/sentinel/commands/](https://github.com/ndx-au/sentinel/tree/main/cmd/sentinel/commands); Companion entry points live under [cmd/snlite/](https://github.com/ndx-au/sentinel/tree/main/cmd/snlite) and share `internal/flowcatalog`, `internal/flowrun`, `internal/capabilities`, `internal/flowtest`, `internal/fsroot`, and `internal/control` while excluding Server-only packages (`pgx/v5`, AWS SDK, Docker, CMS, dashboard, MCP, and NDX-IP mesh) at compile time. Important groups:
 
 | Command group | Purpose | Long-running? |
 |---------------|---------|---------------|
@@ -274,61 +275,32 @@ Colon IDs in HTTP (`/fl/{ns}-{name}:{flow}`) are a legacy fallback.
 
 ---
 
-## Flow execution path
+## Flow execution path (unified M7 Lua runtime)
 
-[internal/flows/manager.go](https://github.com/ndx-au/sentinel/blob/main/internal/flows/manager.go) bridges the HTTP API to gopher-lua execution and state persistence.
+NDX Sentinel executes Lua flows through one shared runtime across both Server (`snprod`, `sndev`) and Companion (`snlite`, `snlitedev`):
 
-```mermaid
-sequenceDiagram
-  participant API as Gateway
-  participant FM as FlowManager
-  participant Pool as LStatePool
-  participant Lua as gopher_lua
-  participant SM as StateManager
+- [`internal/flowcatalog/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowcatalog) — zero-Lua discovery of `fl/*.lua`, optional `fl/*.yaml` sidecars (triggers, limits, input schemas, required capabilities), `lib/*.lua`, and `shared/*.lua`, compiled once per immutable catalog generation into shared `*lua.FunctionProto` values.
+- [`internal/flowrun/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowrun) — allocates a fresh, allowlisted sandboxed `LState` per invocation and per nested `sn.flow.call()`, injecting data-only `ctx` (`id`, `flow`, `kit`, `input`, `trigger`, `meta`), `sn.log.*`, and generation-pinned `require()`.
+- [`internal/capabilities/`](https://github.com/ndx-au/sentinel/tree/main/internal/capabilities) — implements the portable `sn.*` capability surface (`sn.json`, `sn.base64`, `sn.clock`, `sn.crypto`, `sn.http` with default-deny egress, `sn.fs` via `internal/fsroot`, `sn.db`, `sn.kv`, opaque destination-bound `sn.secret.ref`, `sn.event.emit`, `sn.flow.call`, and `sn.mail.send` via `internal/smtputil`).
+- [`internal/flowtest/`](https://github.com/ndx-au/sentinel/tree/main/internal/flowtest) — deterministic `sre test` runner for `test/*.yaml` fixtures and `test/*_test.lua` unit tests with virtual clocks, stubbed HTTP/secrets, and disposable in-memory SQLite.
+- [`internal/flows/manager.go`](https://github.com/ndx-au/sentinel/blob/main/internal/flows/manager.go) — Server bridge between HTTP/triggers, `flowrun.Engine`, execution admission, and state persistence.
 
-  API->>FM: RunFlow
-  FM->>Pool: Get LState
-  FM->>Lua: sandbox + sn.* + ctx.*
-  FM->>Lua: setup / main / cleanup
-  FM->>SM: persist execution + logs
-  FM->>Pool: Put LState
+Legacy `internal/connectors`, `internal/modules`, `internal/luavm/pool.go`, `cn/`, `md/`, and `setup()`/`main()`/`cleanup()` lifecycle hooks are retired. Every flow file returns one function:
+
+```lua
+return function(ctx)
+  sn.log.info("running " .. ctx.flow)
+  return { ok = true }
+end
 ```
 
-### Lua injection points (set in bootstrap)
+### Sandbox and isolation guarantees
 
-| Hook | Registered by | Purpose |
-|------|---------------|---------|
-| `SetLuaStateSetup` | `orch.RegisterLuaState(L)` | Global `sn.*` primitives (including HTTP, JSON, and DB schema) |
-| `SetLuaFlowSetup` | Per-flow closures | Kit DB, CMS, WebSocket APIs scoped to flow's kit |
-| `SetCtxSetup` | Bootstrap closure | `ctx.secret`, `ctx.pg`, `ctx.project_config`, `ctx.keyhole`, `ctx.cache` |
-| `SetTriggerSync` | `FlowTriggerSync` | Sync Lua `triggers` table on flow load |
-| `SetTriggerHelperRegistrar` | `triggers.RegisterTriggerHelpers` | Trigger helper functions in VM |
-| `SetEventBus` | EventBus instance | `sentinel.emit()` from flows |
-| `SetWSManager` | WSManager | Execution lifecycle WS events |
-| `SetLicenseGate` | LicenseManager | Block execution when unlicensed (prod) |
-| `SetFSEnforcer` | fsaccess.Enforcer | Filesystem write policy for file connector |
+- Each invocation opens only an explicit allowlist of safe Lua standard libraries (`load`, `loadstring`, `loadfile`, `dofile`, `os`, `io`, `debug`, `module`, `collectgarbage`, `setfenv`, `getfenv`, `newproxy`, and unrestricted `package` searchers are removed).
+- Every invocation and nested `sn.flow.call()` runs in a fresh `LState` (never pooled across calls) with inherited cancellation, earliest deadline, intersected authority, and decremented recursion depth.
+- Plaintext secrets never enter Lua memory; `sn.secret.ref(name)` yields an immutable opaque Go userdata handle resolved only inside host transports (`sn.http`, `sn.mail`) after destination allowlist verification.
 
-### Lua VM pool security
-
-[internal/luavm/pool.go](https://github.com/ndx-au/sentinel/blob/main/internal/luavm/pool.go):
-
-- `SkipOpenLibs: true` — only safe standard libraries are opened manually.
-- One `LState` per execution — gopher-lua states are **not goroutine-safe**.
-- Pool reuses states after stack cleanup through `Put()`.
-
-### Flow lifecycle hooks
-
-Required hooks (`VerifyHooks`): `setup`, `main`, `cleanup`. Optional: `failed` (auto no-op), `timeout()`.
-
-| Function | When called |
-|----------|-------------|
-| `setup()` | Before `main`, once per execution (required) |
-| `main()` | Primary work (required) |
-| `failed(err)` | On setup/main error (optional; auto no-op) |
-| `timeout()` | When execution hits the deadline (optional) |
-| `cleanup()` | Always last, including after `failed` on error (required) |
-
-Triggers (cron, webhook, event, form, manual) all converge on the same execution path through FlowManager.
+Triggers (cron, webhook, event, form, manual) are declared in `fl/<name>.yaml` sidecars (zero Lua executed during discovery/sync) and all converge on the same `flowrun.Engine` execution path.
 
 ---
 
@@ -388,11 +360,11 @@ Package: [internal/triggers/](https://github.com/ndx-au/sentinel/tree/main/inter
 | `Scheduler` | Cron jobs through robfig/cron. Also hosts system maintenance jobs |
 | `WebhookRouter` | HTTP POST ingress. HMAC/bearer auth, rate limits |
 | `EventBus` | Pattern-matched pub/sub. Used by forms, WS, phone-home |
-| `FlowTriggerSync` | Reads Lua `triggers` table when flows load. Syncs to registry |
+| `FlowTriggerSync` | Reads declarative `fl/*.yaml` sidecars when flows load (zero Lua executed). Syncs to registry |
 
 Trigger types: **cron**, **webhook**, **event**, **manual**, **form**.
 
-Flow-defined triggers live in Lua (`triggers = { cron()/webhook()/event() }`). `FlowTriggerSync` prevents import cycles between `flows` and `triggers` packages through interfaces.
+Flow-defined triggers live in declarative `fl/<name>.yaml` sidecars. `internal/triggers` has zero Lua imports.
 
 ---
 
@@ -425,6 +397,7 @@ Cross-reference [The `.sentinel/` directory](/sentinel-directory) for operator-f
 | Artifact | Package | Resolved path |
 |----------|---------|---------------|
 | Executions, triggers, audit, AI policy | `state` | `{data_dir}/state.db` |
+| Control v2 durable ledger & C3 approvals | `control` | `{data_dir}/control.db` (+ `control.db.lock`, `control.json`) |
 | Secrets | `vault` | `{data_dir}/vault.db` (AES-256-GCM) |
 | CMS parsed cache | `cms` | `{data_dir}/cms.db` |
 | Form response cache | `forms` / `cache` | `{data_dir}/cache/responses` |
@@ -436,9 +409,9 @@ Cross-reference [The `.sentinel/` directory](/sentinel-directory) for operator-f
 
 Kit-scoped SQLite databases live at `{projectRoot}/.sentinel/data/{ns}.{name}.db` and are managed by `kit.KitDatabaseManager`. The loader discovers data definitions from kit `dd/`, not `db/`.
 
-Triggers are Lua tables (`triggers = { cron()/webhook()/event() }`), not YAML under `tp/`. `tp/` is Go HTML templates.
+Triggers are declared in `fl/<name>.yaml` sidecars, not under `tp/`. `tp/` is Go HTML templates.
 
-`ctx.cache` (page invalidation) and `ctx.fs` (FS Control) exist on the flow context.
+Workspace-confined file access runs through `sn.fs.*` backed by `internal/fsroot`.
 
 ---
 
@@ -450,8 +423,8 @@ Monitored changes inside kit directories:
 
 | Path pattern | Action |
 |--------------|--------|
-| `fl/*.lua` | Flow hot-reload |
-| `cn/`, `md/` | Component reload + skill twin spawn |
+| `fl/*.lua`, `fl/*.yaml` | Flow and sidecar catalog reload |
+| `lib/`, `shared/` | Lua library catalog reload |
 | `fm/` | Form YAML reload |
 | `pg/`, `tp/` | Page/template reload |
 | `ct/` | CMS content cache rebuild |
@@ -493,9 +466,18 @@ SRE-wide reload is also available through `POST /hl/reload` and `SIGUSR1` to the
 
 [internal/docker/](https://github.com/ndx-au/sentinel/tree/main/internal/docker) manages compose stacks from templates in [internal/static/docker-templates/](https://github.com/ndx-au/sentinel/tree/main/internal/static/docker-templates). Exposed through `/docker` API routes and dashboard.
 
-### FS Control
+### Control v2 & Companion (`internal/control`, `internal/companion`, `internal/localapi`, `internal/localnet`)
 
-[internal/fsaccess/](https://github.com/ndx-au/sentinel/tree/main/internal/fsaccess) — policy enforcer for file connector writes. Policies stored in state DB. Exposed through `/fs/pl` API and `ctx.fs` Lua binding.
+- [`internal/control/`](https://github.com/ndx-au/sentinel/tree/main/internal/control) — edition-independent `/v2/*` HTTP contract, durable SQLite intent-before-dispatch ledger (`control.db` + sibling `control.db.lock`), and HMAC-SHA256 C3 approval enforcement.
+- [`internal/companion/`](https://github.com/ndx-au/sentinel/tree/main/internal/companion), [`internal/localapi/`](https://github.com/ndx-au/sentinel/tree/main/internal/localapi), and [`internal/localnet/`](https://github.com/ndx-au/sentinel/tree/main/internal/localnet) — lightweight Companion runtime (`cmd/snlite`) enforcing literal loopback or `0600` Unix socket binding only, with outbound HTTPS allowlisting and opaque vault secrets.
+
+### NDX-IP mesh operations (`internal/mesh`)
+
+[`internal/mesh/`](https://github.com/ndx-au/sentinel/tree/main/internal/mesh) — optional sovereign post-quantum IPv6 ULA overlay (`github.com/ndx-au/ndx-ip`) serving `/ops/v1/*` on Server, supporting Mode 0/1/2 streams, multi-endpoint `directory_urls` failover, NAT relay failover, and `broker_socket` delegation to `ndx-netd`.
+
+### Workspace filesystem confinement (`internal/fsroot`, `internal/fsaccess`)
+
+[`internal/fsroot/`](https://github.com/ndx-au/sentinel/tree/main/internal/fsroot) enforces pure-stdlib rooted, symlink-safe kit read-only and workspace read-write I/O for `sn.fs.*`. [`internal/fsaccess/`](https://github.com/ndx-au/sentinel/tree/main/internal/fsaccess) enforces optional policy controls exposed through `/fs/pl`.
 
 ### Git sync
 
@@ -568,6 +550,10 @@ Before modifying routes in `gateway.setupRoutes()`, pause and confirm with maint
 | Kit loading | [internal/orchestrator/registry.go](https://github.com/ndx-au/sentinel/blob/main/internal/orchestrator/registry.go) |
 | Kit discovery | [internal/kit/discover.go](https://github.com/ndx-au/sentinel/blob/main/internal/kit/discover.go), [loader.go](https://github.com/ndx-au/sentinel/blob/main/internal/kit/loader.go) |
 | Hot reload | [internal/orchestrator/project_watcher.go](https://github.com/ndx-au/sentinel/blob/main/internal/orchestrator/project_watcher.go) |
-| Lua pool | [internal/luavm/pool.go](https://github.com/ndx-au/sentinel/blob/main/internal/luavm/pool.go) |
+| Flow catalog & runtime | [internal/flowcatalog/](https://github.com/ndx-au/sentinel/tree/main/internal/flowcatalog), [internal/flowrun/](https://github.com/ndx-au/sentinel/tree/main/internal/flowrun) |
+| Portable capabilities | [internal/capabilities/](https://github.com/ndx-au/sentinel/tree/main/internal/capabilities), [internal/fsroot/](https://github.com/ndx-au/sentinel/tree/main/internal/fsroot) |
+| Control v2 ledger | [internal/control/ledger.go](https://github.com/ndx-au/sentinel/blob/main/internal/control/ledger.go), [http.go](https://github.com/ndx-au/sentinel/blob/main/internal/control/http.go) |
+| Companion runtime | [cmd/snlite/main.go](https://github.com/ndx-au/sentinel/blob/main/cmd/snlite/main.go), [internal/companion/](https://github.com/ndx-au/sentinel/tree/main/internal/companion) |
+| NDX-IP mesh | [internal/mesh/](https://github.com/ndx-au/sentinel/tree/main/internal/mesh) |
 | Configuration | [internal/config/config.go](https://github.com/ndx-au/sentinel/blob/main/internal/config/config.go) |
 | Dashboard | [internal/dashboard/server.go](https://github.com/ndx-au/sentinel/blob/main/internal/dashboard/server.go) |

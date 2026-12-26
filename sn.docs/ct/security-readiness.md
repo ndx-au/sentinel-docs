@@ -355,7 +355,7 @@ environment files, or files under skill/twin instruction directories. An
 actual operation, path, content and append mode. Ordinary data-file grants retain
 their configured behavior, as do ordinary trusted operator flows.
 
-This protection applies at the native FS Control effect used by `ctx.fs` and the
+This protection applies at the native workspace confinement and FS Control layer used by `sn.fs.*` and the
 file connector. It does not cover every persistent source API,
 MCP administrative action or operating-system file link. Continue to restrict
 those boundaries separately. A model request is refused while an action admitted

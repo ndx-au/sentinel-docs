@@ -207,24 +207,19 @@ For public CMS pages that need edge caching, set cache headers in the Caddyfile 
 
 ```lua
 -- In your kit's render.lua page flow
-function setup() end
-
-function main(params)
-    local slug = params and params.slug
+return function(ctx)
+    local slug = ctx.input and ctx.input.slug
     local entry = sn.cms.get(slug)
     if not entry then
-        return {ok = false}
+        return { ok = false }
     end
 
     -- The Cache-Control header can be set at the Caddy layer
     -- using a Cloudflare Page Rule or Cache Rule, or in the
     -- response headers if your rendering system supports it.
 
-    return {ok = true, page = entry}
+    return { ok = true, page = entry }
 end
-
-function cleanup() end
-function failed(err) end
 ```
 
 ### CMS API Endpoints -- Disable Caching

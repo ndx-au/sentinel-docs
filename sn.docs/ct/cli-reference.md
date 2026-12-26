@@ -120,7 +120,7 @@ Keep secrets out of command arguments. Process listings can expose those argumen
 
 | Variable | Purpose | Default | Notes |
 |----------|---------|---------|-------|
-| `SENTINEL_VAULT_PASSPHRASE` | Passphrase for encrypting the vault database (AES-256-GCM). Required if the vault is encrypted. | (none) | Minimum 32 characters recommended. The vault stores all secrets accessed by `ctx.secret()` in Lua flows. |
+| `SENTINEL_VAULT_PASSPHRASE` | Passphrase for encrypting the vault database (AES-256-GCM). Required if the vault is encrypted. | (none) | Minimum 32 characters recommended. The vault stores all secrets referenced via opaque `sn.secret.ref()` handles in Lua flows. |
 | `SENTINEL_STATE_PASSPHRASE` | Passphrase for encrypting the state database (SQLCipher). Only used when `state.encrypt_db` is `true` in config. | (none) | If empty and `encrypt_db` is true, the vault passphrase is used as fallback. |
 | `SENTINEL_DATA_DIR` | Override the data directory path. | `.sentinel` | Normally set in `.sentinel/config.json`. The environment variable overrides the file value. |
 | `SENTINEL_PORT` | Override the API listen port. | `8080` | Equivalent to the `api.port` configuration field. |
@@ -975,7 +975,7 @@ Execute a flow immediately. This triggers the flow's `main()` function and retur
 
 ## Secrets Commands
 
-Sentinel includes a built-in encrypted vault for storing sensitive values like API keys, tokens, and passwords. Secrets stored in the vault are accessible from Lua flows through `ctx.secret("secret_name")`.
+Sentinel includes a built-in encrypted vault for storing sensitive values like API keys, tokens, and passwords. Secrets stored in the vault are referenced from Lua flows through opaque, destination-bound `sn.secret.ref("secret_name")` handles (plaintext never enters Lua memory).
 
 ### secret ls
 
@@ -1011,7 +1011,7 @@ Create a new secret or update an existing one.
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `name` | Yes | The secret name. Used to retrieve the value in Lua through `ctx.secret("name")`. |
+| `name` | Yes | The secret name. Referenced in Lua through `sn.secret.ref("name")`. |
 | `value` | No | The secret value. If omitted, the command prompts with masked input, or reads from stdin with `--stdin`. There is no `--interactive` flag. |
 
 **Flags:**
@@ -1685,9 +1685,12 @@ Secrets allow your flows to access sensitive values like API keys without hardco
 # Step 2: Verify the secret was stored
 ./sentinel sre secret ls -p my-project
 
-# Step 3: Use in a Lua flow
-# In your .lua file:
-#   local key = ctx.secret("stripe_api_key")
+# Step 3: Use in a Lua flow (opaque destination-bound handle)
+# In your fl/*.lua file:
+#   local resp = sn.http.post("https://api.stripe.com/v1/charges", {
+#     auth = sn.secret.ref("stripe_api_key"),
+#     body = sn.json.encode({ amount = 2000, currency = "usd" }),
+#   })
 
 # Step 4: Run the flow
 ./sentinel run acme.billing/charge -p my-project
@@ -1774,7 +1777,7 @@ curl -H "Authorization: Bearer <your-token>" https://localhost:8443/hl
 | `port already in use` | Another process is listening on the requested port. | Use a different `--port` value, or use `--force-reset` to kill the conflicting Sentinel process. |
 | `invalid flow ID` | The flow identifier does not match `{ns}.{name}/{flow}` or `{ns}-{name}:{flow}`. | Use the HTTP form `/fl/acme.billing/process-payment` or the colon form `acme-billing:process-payment`. |
 | `secret not found` | The requested secret does not exist in the vault. | Create it with `sentinel sre secret set`. |
-| `flow timeout` | The flow's `main()` function exceeded the execution timeout. | Increase `lua.execution_timeout` in `.sentinel/config.json` (default: 30 seconds). |
+| `flow timeout` | The flow invocation exceeded its execution timeout. | Increase `limits.timeout` in `fl/<name>.yaml` or `lua.execution_timeout` in `.sentinel/config.json` (default: 30 seconds). |
 | `debug mode is disabled in production builds` | A release build has `api.debug_mode: true` in config. | Set `api.debug_mode` to `false` and configure `api.tokens` with at least one authentication token. |
 | `api.tokens cannot be empty in production mode` | `api.debug_mode` is `false` but no tokens are configured. | Add at least one token to `api.tokens` in `.sentinel/config.json`, or set `api.debug_mode` to `true` for development. |
 

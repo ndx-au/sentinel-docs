@@ -137,7 +137,7 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Release builds substitute the git tag. There is no build-date suffix.
 ```
 
-On Windows, the binary is `sentinel.exe`. All subsequent examples use `sentinel` -- substitute `sentinel.exe` on Windows.
+Native Windows builds are retired; on Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
 
 ### 2. Initialize a New Project
 
@@ -255,37 +255,16 @@ Create `acme.main/fl/hello.lua` with the following content:
 
 ```lua
 -- hello.lua: A simple greeting flow
--- This flow demonstrates the basic lifecycle functions.
+-- Every flow returns one function that receives a data-only ctx table.
 
-function setup()
-    -- setup() runs first. Use it for initialization.
-    -- It is optional -- you can omit it entirely.
-    ctx.log("info", "Setting up hello flow")
-end
+return function(ctx)
+    sn.log.info("Hello from Sentinel!")
 
-function main(params)
-    -- main(params) is where your logic lives.
-    -- The ctx global provides logging, secrets, execution metadata, and more.
-    -- The params argument is a Lua table containing trigger data passed to this execution.
-    ctx.log("info", "Hello from Sentinel!")
-
-    -- Access trigger parameters (passed as the params argument to main)
-    local name = (params and params.name) or "World"
+    -- Access input parameters from ctx.input
+    local name = (ctx.input and ctx.input.name) or "World"
 
     -- Return a value -- it will be serialized to JSON and stored with the execution
-    return { message = "Hello, " .. name .. "!", timestamp = sn.time.now() }
-end
-
-function cleanup()
-    -- cleanup() runs after main() completes, whether it succeeded or failed.
-    -- Use it to release resources, close connections, etc.
-    ctx.log("info", "Cleaning up hello flow")
-end
-
-function failed(err)
-    -- failed(err) runs ONLY if main() throws an error.
-    -- Use it for error-specific handling (alerts, rollback, etc.).
-    ctx.log("error", "Hello flow failed: " .. err)
+    return { message = "Hello, " .. name .. "!", timestamp = sn.clock.now() }
 end
 ```
 
@@ -347,40 +326,26 @@ Now that you have a running instance, let us explore each concept in detail.
 
 ### Flows
 
-A flow is an executable Lua script that performs work. Flows are the fundamental unit of logic in Sentinel.
+A flow is an executable Lua script under `fl/<name>.lua` that returns one function (`return function(ctx) ... end`). Flows are the fundamental unit of logic in Sentinel across both Server and Companion.
 
-**Lifecycle functions:**
+Optional declarative `fl/<name>.yaml` sidecars declare triggers (`cron`, `event`, `webhook`), execution limits, input schemas, and required capabilities so discovery, listing, validation, and reload execute zero Lua instructions. Legacy `setup()`, `main()`, and `cleanup()` hooks are retired; host code manages transaction rollback (`sn.db.transaction`), deadlines, and concurrency slots.
 
-Registration requires `setup`, `main`, and `cleanup`. `failed` and `timeout` are optional:
+**The data-only `ctx` table:**
 
-| Function | When It Runs | Required? | Typical Use |
-|----------|-------------|-----------|-------------|
-| `setup()` | First, before main | Yes | Initialize state, validate preconditions, acquire resources |
-| `main()` | After setup | Yes | Core business logic |
-| `cleanup()` | Last, after success or failure | Yes | Release resources, send completion notifications |
-| `failed(err)` | If setup or main errors | No | Error alerting, rollback, incident logging |
-| `timeout()` | If the execution deadline is reached | No | Deadline-specific cleanup |
-
-The execution order is: `setup()` then `main()` then `cleanup()`. If setup or main throws an error, `failed(err)` runs before `cleanup()`.
-
-**The `ctx` global:**
-
-Inside every flow, you have access to the `ctx` global object. It provides:
+Every flow function receives a data-only `ctx` table (it never exposes capabilities or secrets):
 
 ```lua
-ctx.log(level, message)     -- Log a message ("info", "warn", "error", "debug")
-ctx.get(key)                -- Reserved (not yet wired — always returns nil)
-ctx.set(key, value)         -- Reserved (not yet wired — no-op)
-ctx.secret(name)            -- Retrieve an encrypted secret from the vault
-ctx.params                  -- Parsed request fields (webhook/manual triggers)
-ctx.req                     -- HTTP request metadata (webhook/manual triggers)
-ctx.execution_id            -- The unique ID of this execution
-ctx.trigger_type            -- How this flow was triggered ("manual", "cron", "webhook", etc.)
+ctx.id        -- Unique invocation ID
+ctx.flow      -- Canonical flow ID (for example "acme-main:hello")
+ctx.kit       -- Owning kit name (for example "acme.main")
+ctx.input     -- Normalized JSON input from manual calls, triggers, or form submissions
+ctx.trigger   -- Trigger metadata ({ type, name, id })
+ctx.meta      -- Request metadata ({ request_id, started_at, attempt })
 ```
 
 **Sandbox restrictions:**
 
-Flows run in a sandboxed Lua VM. The `os` library is not loaded. You cannot spawn processes. Filesystem access goes through `ctx.fs` and is subject to FS Control (rooted paths, approvals). Other external interaction goes through `sn.*` APIs. See [Security readiness](/security-readiness).
+Flows run in a fresh, allowlisted sandboxed Lua VM per invocation (`LState` is never pooled across calls). `os`, `io`, `debug`, `load`, `loadstring`, `loadfile`, and `dofile` are removed. Filesystem access goes through `sn.fs.*` (`internal/fsroot` confined kit read-only + workspace read-write). External interactions go through the single `sn.*` capability namespace. See [Lua API Reference](/lua-api) and [Security readiness](/security-readiness).
 
 **Auto-discovery:**
 
@@ -491,11 +456,11 @@ queued --> running --> completed
 - **Status** -- `queued`, `running`, `completed`, or `failed`.
 - **Start time** and **end time**.
 - **Trigger type** -- what caused the execution (manual, cron, webhook, event, form).
-- **Logs** -- all `ctx.log()` output, stored and streamable through SSE.
-- **Return value** -- whatever `main()` returned, serialized to JSON.
+- **Logs** -- all `sn.log.*` output, stored and streamable through SSE.
+- **Return value** -- whatever the flow function returned, serialized to JSON.
 - **Error** -- if failed, the error message.
 
-Executions are stored in the SQLite state database at `.sentinel/state.db` and are queryable through the API.
+Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable operations in `.sentinel/control.db`) and are queryable through the API.
 
 ### Secrets
 
@@ -517,13 +482,14 @@ curl -X POST http://localhost:8080/sc/stripe_api_key \
 
 **Using secrets in flows:**
 
+`sn.secret.ref(name)` returns an opaque, destination-bound credential handle. Plaintext secrets never enter Lua memory; only host transports (`sn.http` and `sn.mail`) resolve the handle after verifying an operator-allowlisted origin:
+
 ```lua
-function main(params)
-    local api_key = ctx.secret("stripe_api_key")
-    -- Use the key for API calls
+return function(ctx)
     local resp = sn.http.post("https://api.stripe.com/v1/charges", {
-        headers = { Authorization = "Bearer " .. api_key },
-        body = sn.json.enc({ amount = 2000, currency = "usd" })
+        auth = sn.secret.ref("stripe_api_key"),
+        headers = { ["Content-Type"] = "application/json" },
+        body = sn.json.encode({ amount = 2000, currency = "usd" })
     })
     return { status = resp.status }
 end
@@ -531,22 +497,23 @@ end
 
 ### The Lua API
 
-Inside flows, you have access to a rich set of APIs through the `ctx` and `sn` global namespaces:
+Inside flows, `ctx` carries invocation data only and `sn.*` is the single portable capability namespace across Server and Companion:
 
 | Namespace | Purpose | Examples |
 |-----------|---------|---------|
-| `ctx.*` | Execution context | `ctx.log()`, `ctx.secret()`, `ctx.params`, `ctx.req`, `ctx.execution_id` |
-| `sn.http.*` | HTTP client | `sn.http.get(url, opts)`, `sn.http.post(url, opts)`, `sn.http.put()`, `sn.http.delete()` |
-| `sn.ws.*` | WebSocket bus | `sn.ws.broadcast(channel, data)`, `sn.ws.send(client, data)` |
-| `sn.db.*` | Kit-scoped SQLite | `sn.db.query(sql, params)`, `sn.db.exec(sql, params)` |
-| `sn.json.*` | JSON encoding/decoding | `sn.json.enc(table)`, `sn.json.dec(string)` |
-| `sn.crypto.*` | Cryptography | `sn.crypto.hmac(alg, key, data)`, `sn.crypto.sha256(data)` |
-| `sn.time.*` | Time utilities | `sn.time.now()`, `sn.time.format()` |
-| `sn.cms.*` | CMS content access | `sn.cms.get(slug)`, `sn.cms.list(prefix?)` |
-| `sn.sleep(n)` | Pause execution | `sn.sleep(5)` -- sleep 5 seconds (max 300) |
-| `sn.md.*` | Built-in modules | AI helpers, session management, routing |
-| `sn.cn.*` | Built-in connectors | `sn.cn.sn.http.exec`, `sn.cn.sn.smtp.exec`, `sn.cn.sn.file.exec` |
-| `sentinel.emit()` | Event emission | `sentinel.emit("order.created", {id = 123})` |
+| `sn.log.*` | Bounded execution logging | `sn.log.info(msg)`, `sn.log.warn(msg)`, `sn.log.error(msg)`, `sn.log.debug(msg)` |
+| `sn.http.*` | Default-deny HTTP client | `sn.http.get(url, opts)`, `sn.http.post(url, opts)`, `sn.http.put()`, `sn.http.delete()` |
+| `sn.secret.*` | Opaque credential handles | `sn.secret.ref("api_token")` (resolved only by `sn.http` / `sn.mail`) |
+| `sn.db.*` | Kit SQLite + Server PG pools | `sn.db.query(sql, ...)`, `sn.db.exec(sql, ...)`, `sn.db.one(sql, ...)`, `sn.db.transaction(fn)`, `sn.db.open(name)` |
+| `sn.kv.*` | Kit SQLite key-value store | `sn.kv.get(key)`, `sn.kv.set(key, val, ttl)`, `sn.kv.increment(key, delta)` |
+| `sn.fs.*` | Confined kit/workspace FS | `sn.fs.read(path)`, `sn.fs.write(path, content)`, `sn.fs.list(path)` |
+| `sn.json.*` | Bounded JSON codec | `sn.json.encode(value)`, `sn.json.decode(text)`, `sn.json.null`, `sn.json.array(tbl)` |
+| `sn.base64.*` | Strict Base64 codec | `sn.base64.encode(text)`, `sn.base64.decode(text)` |
+| `sn.clock.*` | Clock & bounded sleep | `sn.clock.now()`, `sn.clock.unix()`, `sn.clock.unix_ms()`, `sn.clock.sleep(ms)` |
+| `sn.crypto.*` | Hashing & random bytes | `sn.crypto.sha256(text)`, `sn.crypto.hmac_sha256(key, msg)`, `sn.crypto.random_bytes(n)` |
+| `sn.event.*` | Validated event emission | `sn.event.emit("kf.acme.main.order", { id = 123 })` |
+| `sn.flow.*` | Isolated child flow calls | `sn.flow.call("child", input)` |
+| `sn.mail.*` | STARTTLS email delivery | `sn.mail.send(opts)` |
 
 See the [Lua API Reference](/lua-api) for complete documentation of every function.
 
@@ -557,7 +524,7 @@ Every code file in a kit automatically gets a paired `.md` file called a "skill 
 | Code File | Skill Twin |
 |-----------|-----------|
 | `fl/invoice.lua` | `fl/invoice.lua.md` |
-| `cn/stripe.lua` | `cn/stripe.lua.md` |
+| `lib/stripe.lua` | `lib/stripe.lua.md` |
 | `kit.yaml` | `kit.yaml.md` |
 | `fm/contact.yaml` | `fm/contact.yaml.md` |
 
@@ -585,24 +552,28 @@ repo-root/                          # Git repository root (where init runs)
     config.json                     #   - API port, log level, TLS settings
     vault.db                        #   - Encrypted secret storage (AES-256-GCM)
     state.db                        #   - Execution history, logs, audit trail
+    control.db                      #   - Control v2 durable operations & approvals ledger
     cms.db                          #   - Markdown parse cache (bbolt; see /sentinel-directory)
     certs/                          #   - TLS certificates (if configured)
     data/
       uploads/                      #   - Form file uploads
       acme.main.db                  #   - Per-kit SQLite ({ns}.{name}.db)
 
+  shared/                           # Optional cross-kit Lua libraries (require("shared.<name>"))
   acme.main/                        # A kit you create (none are installed by default)
     kit.yaml                        #   Kit manifest
     kit.yaml.md                     #   Skill twin for manifest
     fl/                             #   Flows directory
-      hello.lua                     #     Example flow
+      hello.lua                     #     Example flow returning function(ctx)
+      hello.yaml                    #     Optional declarative metadata and trigger sidecar
       hello.lua.md                  #     Skill twin for the flow
-    cn/                             #   Connectors directory (reusable service wrappers)
-    md/                             #   Modules directory (shared Lua libraries)
+    lib/                            #   Kit Lua libraries (require("<name>"))
+    test/                           #   Deterministic tests (*.yaml fixtures and *_test.lua units)
     fm/                             #   Forms directory (YAML form definitions)
     pg/                             #   Pages directory (web UI definitions)
     pb/                             #   Public assets (CSS, JS, images)
     tp/                             #   Go HTML templates
+    ct/                             #   Optional Markdown content for fcms
     dd/                             #   Data definitions (SQL schema)
 ```
 
@@ -648,71 +619,73 @@ This creates the `acme.billing/` directory with a `kit.yaml` manifest and the st
 
 ### Add a Cron-Triggered Flow
 
+Declare the schedule in `acme.main/fl/daily-report.yaml` (zero Lua runs during discovery):
+
+```yaml
+name: daily-report
+triggers:
+  - cron: "0 8 * * *"
+requires:
+  - db
+  - http
+```
+
 Create `acme.main/fl/daily-report.lua`:
 
 ```lua
-triggers = {
-    cron("0 8 * * *"),
-}
-
-function setup()
-end
-
-function main(params)
-    ctx.log("info", "Generating daily report...")
+return function(ctx)
+    sn.log.info("Generating daily report...")
 
     -- Query your kit database for today's data
-    local rows = sn.db.query("SELECT count(*) as total FROM orders WHERE date = ?", {sn.time.now()})
-    ctx.log("info", "Orders today: " .. rows[1].total)
+    local row = sn.db.one("SELECT count(*) as total FROM orders WHERE date = ?", sn.clock.now())
+    local total = (row and row.total) or 0
+    sn.log.info("Orders today: " .. tostring(total))
 
-    -- Send the report via HTTP
-    local token = ctx.secret("slack_webhook_url")
-    sn.http.post(token, {
-        body = sn.json.enc({
-            text = "Daily report: " .. rows[1].total .. " orders processed"
+    -- Send the report to an allowlisted HTTPS origin using an opaque secret handle
+    sn.http.post("https://hooks.example.com/daily-report", {
+        auth = sn.secret.ref("report_webhook_token"),
+        headers = { ["Content-Type"] = "application/json" },
+        body = sn.json.encode({
+            text = "Daily report: " .. tostring(total) .. " orders processed"
         })
     })
 
-    return { orders = rows[1].total }
-end
-
-function cleanup()
+    return { orders = total }
 end
 ```
 
-Cron expressions are 5-field (`Minute Hour Dom Month Dow`). The `triggers = {}` table is parsed at load time. Do not call `cron()` inside `setup()`.
+Cron expressions are 5-field (`Minute Hour Dom Month Dow`) declared in `fl/<name>.yaml`.
 
 ### Set Up a Webhook Receiver
+
+Declare the webhook route in `acme.main/fl/github-webhook.yaml`:
+
+```yaml
+name: github-webhook
+triggers:
+  - webhook: "/github"
+```
 
 Create `acme.main/fl/github-webhook.lua`:
 
 ```lua
-triggers = {
-    webhook("github"),
-}
+return function(ctx)
+    local input = ctx.input or {}
+    local event_type = input.event
+    local payload = input.payload
 
-function setup()
-end
+    sn.log.info("GitHub event received: " .. tostring(event_type or "unknown"))
 
-function main(params)
-    local event_type = params.event
-    local payload = params.payload and sn.json.dec(params.payload)
-
-    ctx.log("info", "GitHub event received: " .. (event_type or "unknown"))
-
-    if event_type == "push" then
-        ctx.log("info", "Push to " .. (payload.ref or "unknown branch"))
+    if event_type == "push" and payload then
+        sn.log.info("Push to " .. tostring(payload.ref or "unknown branch"))
         -- Trigger a deployment, send a notification, etc.
     end
 
     return { ok = true, event = event_type }
 end
-
-function cleanup()
-end
 ```
 
-Register the webhook endpoint and test it:
+Test the webhook endpoint locally:
 
 ```bash
 # Test locally
@@ -744,29 +717,34 @@ fields:
     required: false
 ```
 
-2. Create a flow that handles submissions in `acme.main/fl/feedback-handler.lua`:
+2. Bind an event trigger in `acme.main/fl/feedback-handler.yaml` and handle submissions in `acme.main/fl/feedback-handler.lua`:
+
+```yaml
+# acme.main/fl/feedback-handler.yaml
+name: feedback-handler
+triggers:
+  - event: "kf.acme.main.feedback"
+requires:
+  - db
+```
 
 ```lua
-function setup()
-end
+-- acme.main/fl/feedback-handler.lua
+return function(ctx)
+    local data = ctx.input or {}
+    local email = data.email
+    local rating = data.rating
+    local comments = data.comments
 
-function main(params)
-    local email = ctx.fm.kf.acme.main.feedback.email
-    local rating = ctx.fm.kf.acme.main.feedback.rating
-    local comments = ctx.fm.kf.acme.main.feedback.comments
-
-    ctx.log("info", "Feedback received from " .. (email or "unknown"))
+    sn.log.info("Feedback received from " .. tostring(email or "unknown"))
 
     -- Store in kit database
     sn.db.exec(
         "INSERT INTO feedback (email, rating, comments, created_at) VALUES (?, ?, ?, ?)",
-        {email, rating, comments, sn.time.now()}
+        email, rating, comments, sn.clock.now()
     )
 
     return { ok = true, message = "Thank you for your feedback!" }
-end
-
-function cleanup()
 end
 ```
 
@@ -839,8 +817,8 @@ Use this table to select the next guide for your task:
               |                   |                   |
          acme.main/         acme.billing/       acme.blog/
          kit.yaml            kit.yaml            kit.yaml
-         fl/ cn/ md/         fl/ cn/ md/         fl/ md/ pg/
-         fm/ pg/ pb/         fm/                 fm/ pb/
+         fl/ lib/ test/      fl/ lib/ test/      fl/ lib/ pg/
+         fm/ pg/ pb/         fm/                 fm/ ct/ pb/
 ```
 
 **1:1 deployment model:** One harness instance serves exactly one SRE. If you need to run multiple projects, run multiple harness instances on different ports. This keeps things simple, isolated, and easy to reason about.

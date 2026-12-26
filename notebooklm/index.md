@@ -11,7 +11,7 @@ okf_version: "0.2"
 * [Getting Started with NDX Sentinel](../sn.docs/ct/getting-started.md) - How to install NDX Sentinel (Server or Companion), create a project, run your first flow, and test it deterministically.
 * [Configuration Guide](../sn.docs/ct/configuration-guide.md) - Reference for shared project configuration, local infrastructure configuration, security, backups, and deployment.
 * [Kit Development Guide](../sn.docs/ct/kit-development.md) - How to build NDX Sentinel kits with return function(ctx) flows, fl/*.yaml sidecars, lib/*.lua libraries, test/*.yaml fixtures, forms, pages, and skill twins.
-* [Workflows and Patterns Guide](../sn.docs/ct/workflows-and-patterns.md) - Workflow patterns for webhooks, schedules, events, forms, content, containers, errors, logs, and tests.
+* [Workflows and Patterns Guide](../sn.docs/ct/workflows-and-patterns.md) - Workflow patterns for webhooks, schedules, events, forms, content, containers, errors, logs, and deterministic tests.
 * [Triple-Access Pattern for Sentinel Services](../sn.docs/ct/triple-access-pattern.md) - How to share Sentinel business logic across REST API, CLI, and Lua interfaces.
 * [Edge Deployment Guide](../sn.docs/ct/edge-deployment.md) - How to deploy Sentinel behind a reverse proxy, configure TLS and edge security, and monitor production operation.
 * [Adversarial Testing & Probe Runner](../sn.docs/ct/adversarial-testing.md) - How to probe Sentinel APIs, test their contracts, find security vulnerabilities, and test the harness under load.

@@ -332,7 +332,7 @@ Controls the main HTTP API server that the harness exposes.
 
 #### ip_filters -- Harness and wp-proxy CIDR rules
 
-Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `ctx.fs` uses a separate plane. It denies access until an FS Control policy grants access.
+Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `sn.fs.*` uses a separate rooted workspace confinement plane (`internal/fsroot`).
 
 Do not confuse `ip_filters` with `api.ip_whitelist` (debug-mode catch-all on the harness API).
 

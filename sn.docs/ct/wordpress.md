@@ -142,7 +142,7 @@ Use the Application Password for Sentinel automation.
 
 ## 7. Store the Credentials in the Sentinel Vault
 
-Store the WordPress integration credentials in the Sentinel vault so flows can retrieve them through `ctx.secret(...)`.
+Store the WordPress integration credentials in the Sentinel vault so flows can pass opaque credential handles through `sn.secret.ref(...)` to allowlisted `sn.http` calls.
 
 Harness WordPress REST vault keys:
 
@@ -162,11 +162,12 @@ If you prefer stdin:
 printf '%s' 'your application password here' | sentinel sre secret set wp:sn.wp-central:pass --stdin -p ./my-central
 ```
 
-Lua flows can then retrieve them with:
+Lua flows pass opaque destination-bound handles directly into `sn.http` (plaintext never enters Lua memory):
 
 ```lua
-local user = ctx.secret("wp:sn.wp-central:user")
-local pass = ctx.secret("wp:sn.wp-central:pass")
+local resp = sn.http.get("https://origin.example.com/wp-json/wp/v2/posts", {
+  auth = { ref = sn.secret.ref("wp:sn.wp-central:pass"), kind = "basic" },
+})
 ```
 
 Do not hardcode these values into `sentinel.yaml`, flow source, or git-tracked configuration files.
