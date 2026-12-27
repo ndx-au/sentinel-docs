@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-26T15:07:35Z"
+  at: "2026-12-27T05:46:44Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -4337,16 +4337,49 @@ Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, and authenticated `principal`. |
-| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (`execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`, `approval.server_validation`). |
+| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, authenticated `principal`, and optional `harness`. |
+| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (see Capabilities below). |
 | `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
-| `GET` | `/v2/health/ready` | Readiness probe verifying the durable ledger database is reachable (`{"ok": true}`). |
+| `GET` | `/v2/health/ready` | Readiness probe that reports whether the durable ledger database is reachable (`{"ok": true}`). |
 | `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
 | `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
 | `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
-| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. |
+| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. Supports `limit`, `cursor`, and `blobs` (`0` or `1`). |
 | `GET` | `/v2/executions/{id}` | Reads durable execution state and receipt by `execution_id`. |
 | `GET` | `/v2/executions/{id}/logs` | Returns structured execution logs (`level`, `msg`) for `execution_id`. |
+| `POST` | `/v2/proposals` | Submits a durable multi-file authoring or flow proposal for operator review. |
+| `GET` | `/v2/proposals` | Lists durable proposals for the caller principal and edition. Supports `limit`. |
+| `GET` | `/v2/proposals/{id}` | Reads proposal metadata, diff, declared effects, `intent_digest`, and status. |
+| `POST` | `/v2/proposals/{id}/apply` | Applies an approved proposal after revalidating principal, expiry, and file preconditions. |
+| `POST` | `/v2/proposals/{id}/cancel` | Cancels a pending proposal before apply. |
+
+#### `/v2/capabilities` Flags
+
+`/v2/capabilities` returns flat dotted boolean flags that reflect the active runtime configuration:
+
+- `execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`.
+- `approval.server_validation`, `approval.legacy_evidence`, `approval.native_review`.
+- `proposal.durable`, `proposal.apply`, `authoring.source.create`, `authoring.source.write`, `authoring.kit.scaffold`, `authoring.kit.reload`, `authoring.revision_guard`.
+- `mcp.stdio`, `mcp.remote`.
+
+`approval.server_validation` alone does not imply `approval.native_review`.
+
+#### Durable Authoring Proposals (`/v2/proposals`)
+
+Companion supports durable proposals for five operations: `source.create`, `source.write`, `kit.scaffold`, `kit.reload`, and `flow.run`.
+The server computes the consequence class, unified diff, declared effects, `intent_digest`, and expiry time.
+
+Approval does not dispatch changes (`Approval != Dispatch`).
+Operator approval moves a proposal from `pending_review` to `approved`.
+The client must call `POST /v2/proposals/{id}/apply` to execute the approved change.
+
+If the process crashes during apply, startup recovery runs before catalog load.
+Recovery moves any interrupted `applying` record to `unknown_outcome` and blocks automatic redispatch.
+
+#### Hardened Legacy Closure (`api.hardened`)
+
+When `.sentinel/config.json` sets `api.hardened` to `true`, Companion closes direct `PUT /src/*` writes and unapproved reloads with `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` remain supported while `approval.legacy_evidence` is `true`.
 
 #### `POST /v2/operations` Request Schema
 
@@ -4643,7 +4676,7 @@ Every command uses a project directory. If you omit `-p`, the command uses the c
 
 - Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `mesh`, `docs`, `approvals`, `version`.
 - Under `sentinel sre`: `init`, `validate`, `test`, `secret`, `config`, `doctor`, `flow`, `storage`, `bundle`, `kit`.
-- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `register`, `audit`, `version`.
+- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `client add|list|rotate|revoke`, `operator init|passwd`, `review [<id>]`, `review --ui`, `approve <id>`, `deny <id>`, `mcp`, `register`, `audit`, `version`.
 
 There is no `sentinel start`. Use `sentinel harness start`.
 
@@ -7587,6 +7620,67 @@ Place an optional `.sentinel/control.json` file in `.sentinel/` to require serve
 Use a distinct approval key for each deployment.
 Dynamic trigger writes return HTTP 501 `UNSUPPORTED` on Companion.
 Use declarative kit sidecars (`fl/*.yaml`) or event-driven forms on Companion.
+
+#### Scoped client principals (`.sentinel/clients.json`)
+
+Companion stores scoped client credentials in `.sentinel/clients.json` with SHA-256 token digests, `principal_id`, `harness`, `credential_id`, and revocation state.
+Manage client principals with `snlite`:
+
+```bash
+snlite -p /path/to/sre client add agent-crm --harness hermes
+snlite -p /path/to/sre client list
+snlite -p /path/to/sre client rotate agent-crm
+snlite -p /path/to/sre client revoke <credential_id>
+```
+
+Rotating a client token preserves ownership of existing proposals and executions.
+Revoking a credential takes effect immediately.
+
+#### Hardened mode (`api.hardened`)
+
+Set `api.hardened` to `true` in `.sentinel/config.json` to close direct source-write and reload bypasses:
+
+```json
+{
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "hardened": true
+  }
+}
+```
+
+In hardened mode, direct `PUT /src/*` writes and unapproved reloads return `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` remain active.
+
+#### Trusted human C3 review surface
+
+Companion separates human operator authority from client credentials.
+Operator passphrases live in `.sentinel/operator.json`, hashed with salted Argon2id, with failed-attempt lockout and single-use `intent_digest`-bound decision challenges.
+Never store operator passphrases in MCP configuration or client environment variables.
+
+Initialize or rotate the operator passphrase, then review proposals from the CLI:
+
+```bash
+snlite -p /path/to/sre operator init --operator owner
+snlite -p /path/to/sre operator passwd
+snlite -p /path/to/sre review
+snlite -p /path/to/sre review <proposal_id>
+snlite -p /path/to/sre approve <proposal_id> --reason "Reviewed diff"
+snlite -p /path/to/sre deny <proposal_id> --reason "Unexpected egress"
+```
+
+You can also open the embedded Local Trusted Companion Review UI:
+
+```bash
+snlite -p /path/to/sre review --ui
+```
+
+The review UI binds an ephemeral loopback port (`127.0.0.1:0`) and uses the private operator Unix socket.
+It enforces per-session authentication, `Host` and `Origin` checks, `SameSite=Strict` cookies, CSRF tokens, and a strict Content Security Policy.
+Approval moves a proposal from `pending_review` to `approved` and dispatches nothing (`Approval != Dispatch`).
+
+> **Security note (same-OS-user isolation):** Passphrase checks prevent naive self-approval by model-invoked tools. Full isolation against an unrestricted shell agent under the same OS user requires separate OS account or sandbox boundaries without write access to `.sentinel/` or kit source (`docs/decisions/0002-companion-authority.md`).
 
 # Kit Development Guide
 
@@ -14576,13 +14670,18 @@ Both editions back `/v2/*` with a durable SQLite intent-before-dispatch ledger (
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/v2/identity` | Return `edition`, `product`, `build`, `version`, and authenticated `principal` |
-| `GET` | `/v2/capabilities` | Return `api_version` (`"2"`) and boolean capability flags for the running edition |
+| `GET` | `/v2/identity` | Return `edition`, `product`, `build`, `version`, authenticated `principal`, and optional `harness` |
+| `GET` | `/v2/capabilities` | Return `api_version` (`"2"`) and boolean capability flags (`proposal.durable`, `approval.native_review`, `mcp.stdio`, and edition flags) |
 | `POST` | `/v2/operations` | Record intent, check C3 approval policy, and dispatch a flow with `operation_id` |
 | `GET` | `/v2/operations/{id}` | Read operation state, execution details, and receipt by `operation_id` |
-| `GET` | `/v2/executions` | List durable executions from the ledger |
+| `GET` | `/v2/executions` | List durable executions from the ledger (`limit`, `cursor`, `blobs`) |
 | `GET` | `/v2/executions/{id}` | Read execution state and receipt by `execution_id` |
 | `GET` | `/v2/executions/{id}/logs` | Return structured execution logs (`level`, `msg`) |
+| `POST` | `/v2/proposals` | Submit a durable proposal (`source.create`, `source.write`, `kit.scaffold`, `kit.reload`, `flow.run`) |
+| `GET` | `/v2/proposals` | List durable proposals for the caller principal (`limit`) |
+| `GET` | `/v2/proposals/{id}` | Read proposal details, diff, declared effects, and `intent_digest` |
+| `POST` | `/v2/proposals/{id}/apply` | Apply an approved proposal after precondition checks |
+| `POST` | `/v2/proposals/{id}/cancel` | Cancel a pending proposal |
 | `GET` | `/v2/health/live` | Liveness probe (`{ok: true}`) |
 | `GET` | `/v2/health/ready` | Readiness probe (`{ok: true}`) |
 | `GET` | `/v2/diagnostics` | Return ledger diagnostics and mesh runtime diagnostics (`null` when mesh is inactive) |
@@ -14590,13 +14689,16 @@ Both editions back `/v2/*` with a durable SQLite intent-before-dispatch ledger (
 The ledger records intent and consumes signed approvals in one transaction before dispatch.
 Reusing an `operation_id` with different input returns `INTENT_CONFLICT`.
 Reopening an interrupted execution after a crash marks the record `OUTCOME_UNCERTAIN` and prevents automatic redispatch.
+Interrupted proposal applies move from `applying` to `unknown_outcome` during startup recovery.
 
 For consequence class `C3` or flows listed in `.sentinel/control.json`, the server requires an intent-bound HMAC-SHA256 approval envelope.
 Missing evidence returns `APPROVAL_REQUIRED`.
 A mismatched pinned revision returns `STALE_AUTHORITY`.
 An invalid signature, expired approval, or replayed approval returns `DENIED`.
 
-On NDX Sentinel Companion (`snlite`), dynamic trigger writes (`/tr`) return HTTP 501 with `UNSUPPORTED`.
+On NDX Sentinel Companion (`snlite`), setting `api.hardened` to `true` closes direct `PUT /src/*` writes and unapproved reloads with `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` continue to work in hardened mode.
+Dynamic trigger writes (`/tr`) return HTTP 501 with `UNSUPPORTED`.
 Use event-driven form or kit sidecars on Companion instead of dynamic trigger writes.
 
 ---
@@ -15421,6 +15523,35 @@ When behavior changes, update this guide, [Kit Development](/kit-development) (C
 MCP connects AI coding agents to a running Sentinel harness. Clients include Cursor, Claude Desktop, Hermes, and custom MCP clients. Agents can inspect SREs, validate kits, run executions, reload kits, read source, and scaffold components. They do not need separate calls to the HTTP API.
 
 MCP runs **in-process** with the harness (streamable HTTP). Clients that only speak **stdio** use `sentinel mcp stdio` as a thin bridge to the same server.
+
+---
+
+### NDX Sentinel Companion stdio MCP (`snlite mcp`)
+
+NDX Sentinel Companion provides a lean native stdio MCP server:
+
+```bash
+SNLITE_MCP_TOKEN="<client-bearer-token>" snlite -p /path/to/sre mcp
+```
+
+`snlite -p <root> mcp` connects to the running Companion Control v2 service over its private Unix socket or loopback endpoint.
+It does not acquire `snlite.lock` or `control.db.lock`.
+
+Select one client token source:
+
+- `--token-env <VAR>`: Read the bearer token from an environment variable (default `SNLITE_MCP_TOKEN`).
+- `--token-file <path>`: Read a standalone bearer file. State files (`operator.json`, `control.json`, `config.json`, `secrets.json`, `clients.json`, `control.db`) are rejected.
+- `--token-index <n>`: Use an explicit zero-based index from `api.tokens` in `.sentinel/config.json`.
+
+Companion exposes 16 closed-schema `sentinel_*` tools:
+
+- **Discovery and reads:** `sentinel_capabilities`, `sentinel_kits_list`, `sentinel_flows_list`, `sentinel_source_read`, `sentinel_secrets_list` (names only).
+- **Proposals:** `sentinel_proposal_create`, `sentinel_proposal_list`, `sentinel_proposal_get`, `sentinel_proposal_apply`, `sentinel_proposal_cancel`.
+- **Executions:** `sentinel_flow_run`, `sentinel_operation_get`, `sentinel_executions_list`, `sentinel_execution_logs`.
+- **Local checks:** `sentinel_sre_validate`, `sentinel_sre_test`.
+
+`snlite mcp` exposes zero approve, deny, raw-secret, shell, SQL, or Git-write tools.
+Human operators approve or deny C3 proposals through `snlite review`, `snlite approve`, `snlite deny`, or `snlite review --ui`.
 
 ---
 

@@ -16,6 +16,35 @@ MCP runs **in-process** with the harness (streamable HTTP). Clients that only sp
 
 ---
 
+## NDX Sentinel Companion stdio MCP (`snlite mcp`)
+
+NDX Sentinel Companion provides a lean native stdio MCP server:
+
+```bash
+SNLITE_MCP_TOKEN="<client-bearer-token>" snlite -p /path/to/sre mcp
+```
+
+`snlite -p <root> mcp` connects to the running Companion Control v2 service over its private Unix socket or loopback endpoint.
+It does not acquire `snlite.lock` or `control.db.lock`.
+
+Select one client token source:
+
+- `--token-env <VAR>`: Read the bearer token from an environment variable (default `SNLITE_MCP_TOKEN`).
+- `--token-file <path>`: Read a standalone bearer file. State files (`operator.json`, `control.json`, `config.json`, `secrets.json`, `clients.json`, `control.db`) are rejected.
+- `--token-index <n>`: Use an explicit zero-based index from `api.tokens` in `.sentinel/config.json`.
+
+Companion exposes 16 closed-schema `sentinel_*` tools:
+
+- **Discovery and reads:** `sentinel_capabilities`, `sentinel_kits_list`, `sentinel_flows_list`, `sentinel_source_read`, `sentinel_secrets_list` (names only).
+- **Proposals:** `sentinel_proposal_create`, `sentinel_proposal_list`, `sentinel_proposal_get`, `sentinel_proposal_apply`, `sentinel_proposal_cancel`.
+- **Executions:** `sentinel_flow_run`, `sentinel_operation_get`, `sentinel_executions_list`, `sentinel_execution_logs`.
+- **Local checks:** `sentinel_sre_validate`, `sentinel_sre_test`.
+
+`snlite mcp` exposes zero approve, deny, raw-secret, shell, SQL, or Git-write tools.
+Human operators approve or deny C3 proposals through `snlite review`, `snlite approve`, `snlite deny`, or `snlite review --ui`.
+
+---
+
 ## Prerequisites
 
 1. A Sentinel SRE project initialized (`sentinel sre init` or an existing repo).

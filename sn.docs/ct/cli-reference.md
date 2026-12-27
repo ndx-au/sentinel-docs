@@ -31,7 +31,7 @@ Every command uses a project directory. If you omit `-p`, the command uses the c
 
 - Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `mesh`, `docs`, `approvals`, `version`.
 - Under `sentinel sre`: `init`, `validate`, `test`, `secret`, `config`, `doctor`, `flow`, `storage`, `bundle`, `kit`.
-- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `register`, `audit`, `version`.
+- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `client add|list|rotate|revoke`, `operator init|passwd`, `review [<id>]`, `review --ui`, `approve <id>`, `deny <id>`, `mcp`, `register`, `audit`, `version`.
 
 There is no `sentinel start`. Use `sentinel harness start`.
 

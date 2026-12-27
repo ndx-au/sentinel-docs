@@ -71,13 +71,18 @@ Both editions back `/v2/*` with a durable SQLite intent-before-dispatch ledger (
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/v2/identity` | Return `edition`, `product`, `build`, `version`, and authenticated `principal` |
-| `GET` | `/v2/capabilities` | Return `api_version` (`"2"`) and boolean capability flags for the running edition |
+| `GET` | `/v2/identity` | Return `edition`, `product`, `build`, `version`, authenticated `principal`, and optional `harness` |
+| `GET` | `/v2/capabilities` | Return `api_version` (`"2"`) and boolean capability flags (`proposal.durable`, `approval.native_review`, `mcp.stdio`, and edition flags) |
 | `POST` | `/v2/operations` | Record intent, check C3 approval policy, and dispatch a flow with `operation_id` |
 | `GET` | `/v2/operations/{id}` | Read operation state, execution details, and receipt by `operation_id` |
-| `GET` | `/v2/executions` | List durable executions from the ledger |
+| `GET` | `/v2/executions` | List durable executions from the ledger (`limit`, `cursor`, `blobs`) |
 | `GET` | `/v2/executions/{id}` | Read execution state and receipt by `execution_id` |
 | `GET` | `/v2/executions/{id}/logs` | Return structured execution logs (`level`, `msg`) |
+| `POST` | `/v2/proposals` | Submit a durable proposal (`source.create`, `source.write`, `kit.scaffold`, `kit.reload`, `flow.run`) |
+| `GET` | `/v2/proposals` | List durable proposals for the caller principal (`limit`) |
+| `GET` | `/v2/proposals/{id}` | Read proposal details, diff, declared effects, and `intent_digest` |
+| `POST` | `/v2/proposals/{id}/apply` | Apply an approved proposal after precondition checks |
+| `POST` | `/v2/proposals/{id}/cancel` | Cancel a pending proposal |
 | `GET` | `/v2/health/live` | Liveness probe (`{ok: true}`) |
 | `GET` | `/v2/health/ready` | Readiness probe (`{ok: true}`) |
 | `GET` | `/v2/diagnostics` | Return ledger diagnostics and mesh runtime diagnostics (`null` when mesh is inactive) |
@@ -85,13 +90,16 @@ Both editions back `/v2/*` with a durable SQLite intent-before-dispatch ledger (
 The ledger records intent and consumes signed approvals in one transaction before dispatch.
 Reusing an `operation_id` with different input returns `INTENT_CONFLICT`.
 Reopening an interrupted execution after a crash marks the record `OUTCOME_UNCERTAIN` and prevents automatic redispatch.
+Interrupted proposal applies move from `applying` to `unknown_outcome` during startup recovery.
 
 For consequence class `C3` or flows listed in `.sentinel/control.json`, the server requires an intent-bound HMAC-SHA256 approval envelope.
 Missing evidence returns `APPROVAL_REQUIRED`.
 A mismatched pinned revision returns `STALE_AUTHORITY`.
 An invalid signature, expired approval, or replayed approval returns `DENIED`.
 
-On NDX Sentinel Companion (`snlite`), dynamic trigger writes (`/tr`) return HTTP 501 with `UNSUPPORTED`.
+On NDX Sentinel Companion (`snlite`), setting `api.hardened` to `true` closes direct `PUT /src/*` writes and unapproved reloads with `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` continue to work in hardened mode.
+Dynamic trigger writes (`/tr`) return HTTP 501 with `UNSUPPORTED`.
 Use event-driven form or kit sidecars on Companion instead of dynamic trigger writes.
 
 ---

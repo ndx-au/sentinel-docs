@@ -2921,16 +2921,49 @@ Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, and authenticated `principal`. |
-| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (`execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`, `approval.server_validation`). |
+| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, authenticated `principal`, and optional `harness`. |
+| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (see Capabilities below). |
 | `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
-| `GET` | `/v2/health/ready` | Readiness probe verifying the durable ledger database is reachable (`{"ok": true}`). |
+| `GET` | `/v2/health/ready` | Readiness probe that reports whether the durable ledger database is reachable (`{"ok": true}`). |
 | `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
 | `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
 | `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
-| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. |
+| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. Supports `limit`, `cursor`, and `blobs` (`0` or `1`). |
 | `GET` | `/v2/executions/{id}` | Reads durable execution state and receipt by `execution_id`. |
 | `GET` | `/v2/executions/{id}/logs` | Returns structured execution logs (`level`, `msg`) for `execution_id`. |
+| `POST` | `/v2/proposals` | Submits a durable multi-file authoring or flow proposal for operator review. |
+| `GET` | `/v2/proposals` | Lists durable proposals for the caller principal and edition. Supports `limit`. |
+| `GET` | `/v2/proposals/{id}` | Reads proposal metadata, diff, declared effects, `intent_digest`, and status. |
+| `POST` | `/v2/proposals/{id}/apply` | Applies an approved proposal after revalidating principal, expiry, and file preconditions. |
+| `POST` | `/v2/proposals/{id}/cancel` | Cancels a pending proposal before apply. |
+
+### `/v2/capabilities` Flags
+
+`/v2/capabilities` returns flat dotted boolean flags that reflect the active runtime configuration:
+
+- `execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`.
+- `approval.server_validation`, `approval.legacy_evidence`, `approval.native_review`.
+- `proposal.durable`, `proposal.apply`, `authoring.source.create`, `authoring.source.write`, `authoring.kit.scaffold`, `authoring.kit.reload`, `authoring.revision_guard`.
+- `mcp.stdio`, `mcp.remote`.
+
+`approval.server_validation` alone does not imply `approval.native_review`.
+
+### Durable Authoring Proposals (`/v2/proposals`)
+
+Companion supports durable proposals for five operations: `source.create`, `source.write`, `kit.scaffold`, `kit.reload`, and `flow.run`.
+The server computes the consequence class, unified diff, declared effects, `intent_digest`, and expiry time.
+
+Approval does not dispatch changes (`Approval != Dispatch`).
+Operator approval moves a proposal from `pending_review` to `approved`.
+The client must call `POST /v2/proposals/{id}/apply` to execute the approved change.
+
+If the process crashes during apply, startup recovery runs before catalog load.
+Recovery moves any interrupted `applying` record to `unknown_outcome` and blocks automatic redispatch.
+
+### Hardened Legacy Closure (`api.hardened`)
+
+When `.sentinel/config.json` sets `api.hardened` to `true`, Companion closes direct `PUT /src/*` writes and unapproved reloads with `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` remain supported while `approval.legacy_evidence` is `true`.
 
 ### `POST /v2/operations` Request Schema
 

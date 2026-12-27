@@ -1183,3 +1183,64 @@ Place an optional `.sentinel/control.json` file in `.sentinel/` to require serve
 Use a distinct approval key for each deployment.
 Dynamic trigger writes return HTTP 501 `UNSUPPORTED` on Companion.
 Use declarative kit sidecars (`fl/*.yaml`) or event-driven forms on Companion.
+
+### Scoped client principals (`.sentinel/clients.json`)
+
+Companion stores scoped client credentials in `.sentinel/clients.json` with SHA-256 token digests, `principal_id`, `harness`, `credential_id`, and revocation state.
+Manage client principals with `snlite`:
+
+```bash
+snlite -p /path/to/sre client add agent-crm --harness hermes
+snlite -p /path/to/sre client list
+snlite -p /path/to/sre client rotate agent-crm
+snlite -p /path/to/sre client revoke <credential_id>
+```
+
+Rotating a client token preserves ownership of existing proposals and executions.
+Revoking a credential takes effect immediately.
+
+### Hardened mode (`api.hardened`)
+
+Set `api.hardened` to `true` in `.sentinel/config.json` to close direct source-write and reload bypasses:
+
+```json
+{
+  "api": {
+    "host": "127.0.0.1",
+    "port": 8080,
+    "hardened": true
+  }
+}
+```
+
+In hardened mode, direct `PUT /src/*` writes and unapproved reloads return `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` remain active.
+
+### Trusted human C3 review surface
+
+Companion separates human operator authority from client credentials.
+Operator passphrases live in `.sentinel/operator.json`, hashed with salted Argon2id, with failed-attempt lockout and single-use `intent_digest`-bound decision challenges.
+Never store operator passphrases in MCP configuration or client environment variables.
+
+Initialize or rotate the operator passphrase, then review proposals from the CLI:
+
+```bash
+snlite -p /path/to/sre operator init --operator owner
+snlite -p /path/to/sre operator passwd
+snlite -p /path/to/sre review
+snlite -p /path/to/sre review <proposal_id>
+snlite -p /path/to/sre approve <proposal_id> --reason "Reviewed diff"
+snlite -p /path/to/sre deny <proposal_id> --reason "Unexpected egress"
+```
+
+You can also open the embedded Local Trusted Companion Review UI:
+
+```bash
+snlite -p /path/to/sre review --ui
+```
+
+The review UI binds an ephemeral loopback port (`127.0.0.1:0`) and uses the private operator Unix socket.
+It enforces per-session authentication, `Host` and `Origin` checks, `SameSite=Strict` cookies, CSRF tokens, and a strict Content Security Policy.
+Approval moves a proposal from `pending_review` to `approved` and dispatches nothing (`Approval != Dispatch`).
+
+> **Security note (same-OS-user isolation):** Passphrase checks prevent naive self-approval by model-invoked tools. Full isolation against an unrestricted shell agent under the same OS user requires separate OS account or sandbox boundaries without write access to `.sentinel/` or kit source (`docs/decisions/0002-companion-authority.md`).
