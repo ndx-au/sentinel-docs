@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-29T15:02:21Z"
+  at: "2026-12-29T15:08:17Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -648,7 +648,7 @@ New projects from `sentinel sre init` contain repository files (`CLAUDE.md`, `.g
 
 #### Kits
 
-Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, connectors, modules, forms, pages).
+Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, libraries, forms, pages).
 
 Kit directories follow a `{namespace}.{name}` naming convention. For example, `sn.core-agent` is a starter kit in the `sn` namespace. Example custom kits include `acme.billing` for billing and `acme.notifications` for notifications.
 
@@ -710,7 +710,7 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 Download the pre-built binary for your platform, or build from source:
 
 ```bash
-# If building from source (requires Go 1.27.5+):
+# If building from source (requires Go 1.27.1+, 1.27.5+ recommended for stdlib security fixes):
 go build -tags dev -o sentinel ./cmd/sentinel
 
 # Verify it works:
@@ -1446,7 +1446,7 @@ Sentinel exposes one HTTP API for flows, triggers, logs, source files, secrets, 
 
 The API follows several important design principles that differ from conventional REST APIs:
 
-1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`SYSTEM.TIMEOUT`, `TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
+1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, `RESOURCE_BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
 
 2. **Brevity Regime.** Paths and query parameters use short names to reduce tokens in agent prompts. Example prefixes include `/fl` for flows and `/ex` for executions. Other examples include `/tr` for triggers and `/lg` for logs. Query parameters include `?lv=` for level and `?h=` for history.
 
@@ -1734,11 +1734,11 @@ Operational conflict, oversize, rate-limit, overload, and timeout errors preserv
 
 | HTTP Status | Headers | Error Codes | Condition |
 |-------------|---------|-------------|-----------|
-| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
+| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
 | `413 Payload Too Large` | (none) | `PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE` | Request body exceeds configured limit |
 | `429 Too Many Requests` | `Retry-After: 1` | `AUTH.RATE_LIMIT`, `RATE_LIMITED` | Caller exceeded rate limit |
-| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
-| `504 Gateway Timeout` | (none) | `SYSTEM.TIMEOUT`, `TIMEOUT` | Execution or upstream request timed out |
+| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY`, `RESOURCE_BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
+| `504 Gateway Timeout` | (none) | `DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT` | Execution or upstream request timed out |
 
 **How to detect errors:** Check `ok === false`, a present `err` field, and non-2xx HTTP status codes. Honor `Retry-After` headers on `429` and `503` responses. Other surfaces (forms HTML, CMS HTML render, Git, unsupported Companion routes `501`, CORS preflight `204`) also use standard HTTP status codes.
 
@@ -4687,7 +4687,7 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 #### Building from Source
 
-NDX Sentinel is written in Go. You need Go 1.27.5 or later installed on your system.
+NDX Sentinel is written in Go. You need Go 1.27.1+ (1.27.5+ recommended for stdlib security fixes) installed on your system.
 
 **Development build** (Server or Companion):
 
@@ -4796,7 +4796,7 @@ These variables are CLI/client only. The harness process ignores them.
 | `SENTINEL_LICENSE_URL` | Override occupy/register HQ. | `https://license.ndx.au` | ndxHQ |
 | `SENTINEL_LICENSE_KEY` | License key for marketplace access. Alternative to storing it in config. | (none) | Overrides `marketplace.license_key` in configuration file. |
 
-There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `dashboard start --sre-location` for dashboard filesystem access.
+There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `sentinel-dash start --sre-location` for dashboard filesystem access.
 
 #### Precedence Rules
 
@@ -6784,7 +6784,7 @@ Controls the harness process's own log output (what you see in the terminal or l
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, Lua VM pool operation, and file watcher event. |
+| `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, single-use Lua invocation execution, and file watcher event. |
 | `log.format` | string | `"text"` | Log output format. One of: `text` (human-readable with timestamps), `json` (structured JSON objects, one per line). Use `json` in production for log aggregation systems like ELK, Datadog, or Loki. |
 
 ##### api (HTTP API Server)
@@ -6850,7 +6850,7 @@ Baseline per-invocation Lua resource budgets (`flowrun.Limits`, shared across th
 | `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
 | `MaxConcurrency` | `4` | Maximum concurrent child operations |
 
-Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+Budget and limit error codes: `MaxHostCalls` and `MaxTransferBytes` return `RESOURCE.BUDGET_EXCEEDED`. `MaxChildCalls` returns `FLOW.BUDGET_EXCEEDED`. `MaxDepth` returns `flow.depth_exceeded`. `MaxOutputBytes` returns `FLOW.INVALID_OUTPUT`.
 
 ##### outbound (Server Outbound HTTP Allowlist and Credentials)
 
@@ -7316,7 +7316,7 @@ These are harness logs. The terminal shows them for foreground operation. The sy
 | `error` | Only critical errors that indicate something is broken. |
 | `warn` | Errors plus warnings about degraded conditions (slow queries, approaching limits, cert expiration). |
 | `info` | Warnings plus normal operational events (harness started, kit loaded, flow executed). **Recommended for production.** |
-| `debug` | Everything, including internal details of every HTTP request, Lua pool checkout/return, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
+| `debug` | Everything, including internal details of every HTTP request, compiled `flowcatalog` invocation execution, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
 
 #### Outbound HTTP Logging (logging.connectors.*)
 
@@ -7942,7 +7942,7 @@ author: Your Name
 3. Create any subdirectories you need:
 
 ```bash
-mkdir -p acme.billing/{fl,cn,md,fm,pg,tp,pb,dd}
+mkdir -p acme.billing/{fl,lib,fm,pg,tp,pb,dd}
 ```
 
 The harness discovers the kit on next startup (or immediately through hot-reload if running).
@@ -8086,7 +8086,7 @@ pages:
 forms:
   - name: payment
     # Omit stub to default to kf.{ns}.{name}.{filename} (here: kf.acme.billing.payment).
-    # Dots in the stub become nested tables on ctx.fm — e.g. ctx.fm.kf.acme.billing.payment.
+    # Submitted form fields arrive directly in ctx.input (for example ctx.input.invoice_id).
 
     fields:
       - name: invoice_id
@@ -8360,7 +8360,7 @@ Every root flow invocation shares baseline execution budgets across itself and a
 | `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
 | `MaxConcurrency` | `4` | Maximum concurrent child operations |
 
-Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+Budget and limit error codes: `MaxHostCalls` and `MaxTransferBytes` return `RESOURCE.BUDGET_EXCEEDED`. `MaxChildCalls` returns `FLOW.BUDGET_EXCEEDED`. `MaxDepth` returns `flow.depth_exceeded`. `MaxOutputBytes` returns `FLOW.INVALID_OUTPUT`.
 
 ```lua
 -- acme.billing/fl/on-payment.lua

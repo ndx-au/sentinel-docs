@@ -316,7 +316,7 @@ Controls the harness process's own log output (what you see in the terminal or l
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, Lua VM pool operation, and file watcher event. |
+| `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, single-use Lua invocation execution, and file watcher event. |
 | `log.format` | string | `"text"` | Log output format. One of: `text` (human-readable with timestamps), `json` (structured JSON objects, one per line). Use `json` in production for log aggregation systems like ELK, Datadog, or Loki. |
 
 #### api (HTTP API Server)
@@ -382,7 +382,7 @@ Baseline per-invocation Lua resource budgets (`flowrun.Limits`, shared across th
 | `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
 | `MaxConcurrency` | `4` | Maximum concurrent child operations |
 
-Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+Budget and limit error codes: `MaxHostCalls` and `MaxTransferBytes` return `RESOURCE.BUDGET_EXCEEDED`. `MaxChildCalls` returns `FLOW.BUDGET_EXCEEDED`. `MaxDepth` returns `flow.depth_exceeded`. `MaxOutputBytes` returns `FLOW.INVALID_OUTPUT`.
 
 #### outbound (Server Outbound HTTP Allowlist and Credentials)
 
@@ -848,7 +848,7 @@ These are harness logs. The terminal shows them for foreground operation. The sy
 | `error` | Only critical errors that indicate something is broken. |
 | `warn` | Errors plus warnings about degraded conditions (slow queries, approaching limits, cert expiration). |
 | `info` | Warnings plus normal operational events (harness started, kit loaded, flow executed). **Recommended for production.** |
-| `debug` | Everything, including internal details of every HTTP request, Lua pool checkout/return, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
+| `debug` | Everything, including internal details of every HTTP request, compiled `flowcatalog` invocation execution, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
 
 ### Outbound HTTP Logging (logging.connectors.*)
 

@@ -41,7 +41,7 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 ### Building from Source
 
-NDX Sentinel is written in Go. You need Go 1.27.5 or later installed on your system.
+NDX Sentinel is written in Go. You need Go 1.27.1+ (1.27.5+ recommended for stdlib security fixes) installed on your system.
 
 **Development build** (Server or Companion):
 
@@ -150,7 +150,7 @@ These variables are CLI/client only. The harness process ignores them.
 | `SENTINEL_LICENSE_URL` | Override occupy/register HQ. | `https://license.ndx.au` | ndxHQ |
 | `SENTINEL_LICENSE_KEY` | License key for marketplace access. Alternative to storing it in config. | (none) | Overrides `marketplace.license_key` in configuration file. |
 
-There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `dashboard start --sre-location` for dashboard filesystem access.
+There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `sentinel-dash start --sre-location` for dashboard filesystem access.
 
 ### Precedence Rules
 

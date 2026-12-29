@@ -165,7 +165,7 @@ author: Your Name
 3. Create any subdirectories you need:
 
 ```bash
-mkdir -p acme.billing/{fl,cn,md,fm,pg,tp,pb,dd}
+mkdir -p acme.billing/{fl,lib,fm,pg,tp,pb,dd}
 ```
 
 The harness discovers the kit on next startup (or immediately through hot-reload if running).
@@ -309,7 +309,7 @@ pages:
 forms:
   - name: payment
     # Omit stub to default to kf.{ns}.{name}.{filename} (here: kf.acme.billing.payment).
-    # Dots in the stub become nested tables on ctx.fm — e.g. ctx.fm.kf.acme.billing.payment.
+    # Submitted form fields arrive directly in ctx.input (for example ctx.input.invoice_id).
 
     fields:
       - name: invoice_id
@@ -583,7 +583,7 @@ Every root flow invocation shares baseline execution budgets across itself and a
 | `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
 | `MaxConcurrency` | `4` | Maximum concurrent child operations |
 
-Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+Budget and limit error codes: `MaxHostCalls` and `MaxTransferBytes` return `RESOURCE.BUDGET_EXCEEDED`. `MaxChildCalls` returns `FLOW.BUDGET_EXCEEDED`. `MaxDepth` returns `flow.depth_exceeded`. `MaxOutputBytes` returns `FLOW.INVALID_OUTPUT`.
 
 ```lua
 -- acme.billing/fl/on-payment.lua

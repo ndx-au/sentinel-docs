@@ -22,7 +22,7 @@ Sentinel exposes one HTTP API for flows, triggers, logs, source files, secrets, 
 
 The API follows several important design principles that differ from conventional REST APIs:
 
-1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`SYSTEM.TIMEOUT`, `TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
+1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, `RESOURCE_BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
 
 2. **Brevity Regime.** Paths and query parameters use short names to reduce tokens in agent prompts. Example prefixes include `/fl` for flows and `/ex` for executions. Other examples include `/tr` for triggers and `/lg` for logs. Query parameters include `?lv=` for level and `?h=` for history.
 
@@ -310,11 +310,11 @@ Operational conflict, oversize, rate-limit, overload, and timeout errors preserv
 
 | HTTP Status | Headers | Error Codes | Condition |
 |-------------|---------|-------------|-----------|
-| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
+| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
 | `413 Payload Too Large` | (none) | `PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE` | Request body exceeds configured limit |
 | `429 Too Many Requests` | `Retry-After: 1` | `AUTH.RATE_LIMIT`, `RATE_LIMITED` | Caller exceeded rate limit |
-| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
-| `504 Gateway Timeout` | (none) | `SYSTEM.TIMEOUT`, `TIMEOUT` | Execution or upstream request timed out |
+| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY`, `RESOURCE_BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
+| `504 Gateway Timeout` | (none) | `DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT` | Execution or upstream request timed out |
 
 **How to detect errors:** Check `ok === false`, a present `err` field, and non-2xx HTTP status codes. Honor `Retry-After` headers on `429` and `503` responses. Other surfaces (forms HTML, CMS HTML render, Git, unsupported Companion routes `501`, CORS preflight `204`) also use standard HTTP status codes.
 

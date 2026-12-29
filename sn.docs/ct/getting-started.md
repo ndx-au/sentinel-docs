@@ -66,7 +66,7 @@ New projects from `sentinel sre init` contain repository files (`CLAUDE.md`, `.g
 
 ### Kits
 
-Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, connectors, modules, forms, pages).
+Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, libraries, forms, pages).
 
 Kit directories follow a `{namespace}.{name}` naming convention. For example, `sn.core-agent` is a starter kit in the `sn` namespace. Example custom kits include `acme.billing` for billing and `acme.notifications` for notifications.
 
@@ -128,7 +128,7 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 Download the pre-built binary for your platform, or build from source:
 
 ```bash
-# If building from source (requires Go 1.27.5+):
+# If building from source (requires Go 1.27.1+, 1.27.5+ recommended for stdlib security fixes):
 go build -tags dev -o sentinel ./cmd/sentinel
 
 # Verify it works:
