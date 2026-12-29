@@ -10,7 +10,7 @@ status: stable
 
 # Kit Development Guide
 
-Complete guide to building kits -- the fundamental unit of organization in Sentinel -- with flows, connectors, modules, forms, pages, databases, CMS content, and templates.
+Complete guide to building kits (the fundamental unit of organization in Sentinel) with flows, libraries, forms, pages, databases, CMS content, and templates.
 
 ---
 
@@ -20,7 +20,7 @@ A **kit** is a self-contained, composable package that encapsulates a set of rel
 
 The kit philosophy is built on three principles:
 
-1. **Self-contained**: A kit carries everything it needs -- its flows, connectors, modules, forms, pages, templates, assets, database schema, and documentation. You can copy a kit directory from one project to another and it works (assuming its dependencies are met).
+1. **Self-contained**: A kit carries everything it needs: flows, libraries, forms, pages, templates, assets, database schema, and documentation. You can copy a kit directory from one project to another and it works (assuming its dependencies are met).
 
 2. **Composable**: Kits can depend on other kits, import from their databases, and emit events that other kits listen for. A complex automation system is built by composing multiple focused kits rather than building one monolithic codebase.
 
@@ -119,15 +119,14 @@ acme.billing/
 
 | Directory | Purpose | Content Types |
 |-----------|---------|---------------|
-| `fl/` | Flows | `.lua` files (auto-discovered, each becomes a runnable flow) |
-| `cn/` | Connectors | `.lua` files loaded from flows with `require("cn/...")` |
-| `md/` | Modules | `.lua` files loaded from flows with `require("md/...")` |
+| `fl/` | Flows | `.lua` files and optional `.yaml` sidecars (auto-discovered, each becomes a runnable flow) |
+| `lib/` | Kit-local libraries | `.lua` files loaded from flows with `require("<name>")` |
 | `ct/` | CMS content | `.md` files (parsed and exposed through `sn.cms.*` and `/fcms`) |
 | `pg/` | Pages | `.yaml` files (page definitions referencing templates) |
 | `fm/` | Forms | `.yaml` files (form definitions with fields and events) |
-| `tp/` | Templates | `.gohtml` files (Go HTML templates for rendering pages). **Not** trigger YAML — triggers live in Lua `triggers = {}` |
+| `tp/` | Templates | `.gohtml` files (Go HTML templates for rendering pages). **Not** trigger YAML, because triggers live in `fl/<name>.yaml` sidecars. |
 | `pb/` | Public assets | Any file type (served publicly through HTTP) |
-| `dd/` | Data definitions / migrations | **ccms:** ordered `.sql` migrations (`sentinel ccms migrate`). Legacy kit SQLite helpers can still use `.yaml` schemas — do not confuse with ccms SQL migrations. |
+| `dd/` | Data definitions / migrations | **ccms:** ordered `.sql` migrations (`sentinel ccms migrate`). Legacy kit SQLite helpers can still use `.yaml` schemas. Do not confuse them with ccms SQL migrations. |
 
 ---
 
@@ -141,14 +140,12 @@ The fastest way to create a kit is with the `kit new` command:
 ./sentinel sre kit new acme.billing --desc "Payment processing workflows" -p /path/to/project
 ```
 
-This creates the directory with a `kit.yaml` and the standard subdirectories (`fl/`, `cn/`, `md/`). It also creates a git commit unless you pass `--no-commit`.
+This creates the directory with a `kit.yaml` and the standard subdirectories (`fl/`, `lib/`). It also creates a git commit unless you pass `--no-commit`.
 
-For common workflows, use scaffold presets instead of starting from empty files:
+For common workflows, use a scaffold preset instead of starting from an empty file:
 
 ```bash
 sentinel sre flow new assistant --kit acme.billing --preset agent
-sentinel sre connector new stripe_lookup --kit acme.billing --preset tool
-sentinel sre module new knowledge --kit acme.billing --preset rag
 ```
 
 ### Manual Creation
@@ -521,20 +518,33 @@ end
 
 Manual flows need zero sidecar files. To declare triggers (`cron`, `webhook`, `event`), limits, input schemas, or required capabilities, place a `fl/<name>.yaml` sidecar beside `fl/<name>.lua`. NDX Sentinel executes zero Lua instructions during discovery, validation, trigger sync, and reload.
 
-**Cron trigger** -- Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`):
+**Cron trigger:** Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`) with optional overlap, misfire, lateness, and jitter controls:
 
 ```yaml
 # acme.billing/fl/daily-summary.yaml
 name: daily-summary
 triggers:
   - cron: "0 1 * * *"
+    timezone: "UTC"
+    overlap: skip
+    misfire: coalesce
+    max_lateness_seconds: 300
+    jitter_seconds: 15
 limits:
   timeout: 15s
 requires:
   - db
 ```
 
-**Webhook trigger** -- Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
+Optional cron trigger fields:
+
+- `timezone`: IANA timezone string (default `"UTC"`).
+- `overlap`: `skip` (default, skips a scheduled occurrence when a previous run of this trigger is still active) or `allow`.
+- `misfire`: `coalesce` (default, merges missed slots and runs the latest slot once) or `drop` (drops slots older than `max_lateness_seconds`).
+- `max_lateness_seconds`: Non-negative integer bounding lateness when `misfire` is `drop` (`0` means unlimited).
+- `jitter_seconds`: Non-negative integer upper bound for start jitter in seconds (`0` disables jitter).
+
+**Webhook trigger:** Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
 
 ```yaml
 # acme.billing/fl/stripe-events.yaml
@@ -546,7 +556,7 @@ requires:
   - event
 ```
 
-**Event trigger** -- Execute when an internal `kf.*` event or form submission fires:
+**Event trigger:** Execute when an internal `kf.*` event or form submission fires:
 
 ```yaml
 # acme.billing/fl/on-payment.yaml
@@ -557,6 +567,23 @@ triggers:
 requires:
   - db
 ```
+
+### Baseline Lua Resource Budgets
+
+Every root flow invocation shares baseline execution budgets across itself and all synchronous child flow calls (`sn.flow.call`):
+
+| Budget | Default | Scope |
+|--------|---------|-------|
+| `MaxHostCalls` | `256` | Total observed host capability operations across root and children |
+| `MaxChildCalls` | `64` | Total `sn.flow.call` invocations across root and children |
+| `MaxTransferBytes` | `16 MiB` (`16777216`) | Aggregate `BytesIn + BytesOut` across observed host calls |
+| `Timeout` | `30s` | Root execution deadline (can be tightened in `fl/<name>.yaml` `limits.timeout`) |
+| `MaxDepth` | `8` | Maximum nested child call depth |
+| `MaxOutputBytes` | `1 MiB` (`1048576`) | Maximum serialized return payload size |
+| `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
+| `MaxConcurrency` | `4` | Maximum concurrent child operations |
+
+Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
 
 ```lua
 -- acme.billing/fl/on-payment.lua
@@ -887,7 +914,7 @@ Templates use Go's `html/template` package. They receive data from the harness a
 
 Two special template functions are available for CMS rendering:
 
-**querySelector(result, "slug-path")** -- Extracts a section's HTML from a CMS ParseResult. Navigate nested sections using dot notation.
+**querySelector(result, "slug-path"):** Extracts a section's HTML from a CMS ParseResult. Navigate nested sections using dot notation.
 
 ```html
 {{- $post := .post -}}
@@ -900,9 +927,9 @@ Two special template functions are available for CMS rendering:
 {{- end -}}
 ```
 
-The function returns `template.HTML` (safe, no more escaping). It returns an empty string for nil results, missing paths, or empty paths -- it never panics.
+The function returns `template.HTML` (safe, no more escaping). It returns an empty string for nil results, missing paths, or empty paths, and it never panics.
 
-**safeHTML(str)** -- Marks a string as safe HTML, bypassing `html/template` auto-escaping. Use this only for HTML generated by the CMS parser (trusted content), never for user-supplied input.
+**safeHTML(str):** Marks a string as safe HTML, bypassing `html/template` auto-escaping. Use this only for HTML generated by the CMS parser (trusted content), never for user-supplied input.
 
 ```html
 <article>
@@ -1059,11 +1086,11 @@ The `pb/` directory contains publicly accessible files: CSS stylesheets, JavaScr
 <img src="/kt/acme/billing/pb/logo.png" alt="Logo">
 ```
 
-Assets are served with appropriate Content-Type headers based on file extension. They do not require authentication (they are public by design -- do not put sensitive content in `pb/`).
+Assets are served with appropriate Content-Type headers based on file extension. They do not require authentication because they are public by design. Do not put sensitive content in `pb/`.
 
 ### Kit catalog images (optional)
 
-Place branding files under `{namespace}.{name}/pb/` using **fixed basenames**. The harness picks the first existing extension per slot: **`.svg` → `.png` → `.jpg`**. No manifest or dashboard configuration entry is required — drop files on disk and reload the kit/SRE.
+Place branding files under `{namespace}.{name}/pb/` using **fixed basenames**. The harness picks the first existing extension per slot: **`.svg` -> `.png` -> `.jpg`**. No manifest or dashboard configuration entry is required. Drop files on disk and reload the kit or SRE.
 
 Authoritative dimensions and basenames live in the harness repo (`github.com/ndx-au/sentinel`, `system-specs/kits.yaml` → `branding.images`), not in this docs tree.
 
@@ -1089,7 +1116,7 @@ pb/kt.hero.jpg
 {public_url}/kt/{namespace}/{name}/pb/{th|ic|hr filename}
 ```
 
-**Project public URL** — set in `sentinel.yaml` (returned on `GET /hl/runtime` as `public_url`):
+**Project public URL:** Set in `sentinel.yaml` (returned on `GET /hl/runtime` as `public_url`):
 
 ```yaml
 public_url: https://harness.example.com
@@ -1097,7 +1124,7 @@ public_url: https://harness.example.com
 
 The dashboard **Instances** attach address remains the API endpoint the console can reach (often `localhost:8080`). `public_url` is for browser-facing kit images and **Launch** links (reverse proxies, TLS).
 
-**List response** — each kit can include:
+**List response:** Each kit can include:
 
 | Field | Meaning |
 |-------|---------|
@@ -1116,9 +1143,9 @@ For kits with a web UI (`pg/`), `kit.yaml` `branding.favicon` points at **`/pb/f
 
 ## fcms kits (file CMS)
 
-Any kit with Markdown files (`.md`) in its `ct/` directory participates in the **fcms** plane. The harness discovers and parses all `.md` files at startup, building a bbolt-backed content cache. No more configuration is needed -- just create the `ct/` directory and add Markdown files.
+Any kit with Markdown files (`.md`) in its `ct/` directory participates in the **fcms** plane. The harness discovers and parses all `.md` files at startup, building a bbolt-backed content cache. No extra configuration is needed. Create the `ct/` directory and add Markdown files.
 
-**Note:** fcms content lives in `ct/`. The `md/` directory is for Lua modules. The Lua API keeps `sn.cms.*` for compatibility.
+**Note:** fcms content lives in `ct/`. Reusable Lua libraries live in `lib/` and `shared/`. The Lua API keeps `sn.cms.*` for compatibility.
 
 For Postgres collections, use **ccms** (`forms/pub/`, `dd/`). The [Content planes](/content-planes) guide gives details.
 
@@ -1130,7 +1157,7 @@ Kits can include:
 |------|---------|
 | `dd/*.sql` | Ordered SQL migrations (apply with `sentinel ccms migrate`) |
 | `forms/pub/*.md` | Shippable collection forms (MD + frontmatter: `schema`, `table`, `fields[].column`) |
-| `forms/draft/*.md` | Draft forms — **never** exposed as live editors |
+| `forms/draft/*.md` | Draft forms (**never** exposed as live editors) |
 | `tp/*.gohtml` | Optional white-label form templates |
 | `fl/` | Not required for submit (zero-Lua default). After-save Lua plugins are out of MVP scope. |
 
@@ -1208,7 +1235,7 @@ cms_full_html: true
 |------|---------|-------------|
 | `cms_full_html` | `false` | When `true`, `sn.cms.get()` entries include `full_html`. Useful when templates need to render the whole document at once (using `{{ safeHTML .post.full_html }}`). **Important:** `full_html` is only populated on cold start (harness restart), not during hot-reload file watcher updates. |
 
-### assets.yaml -- Asset URL Rewriting
+### assets.yaml (Asset URL Rewriting)
 
 Place `assets.yaml` at the kit root (same level as `kit.yaml`) to configure asset URL rewriting. This maps local file paths referenced in Markdown content to CDN or cloud storage URLs.
 
@@ -1227,7 +1254,7 @@ assets:
 - Paths not in the `assets:` map pass through unchanged.
 - Leading `/` is trimmed from local paths before lookup (both `/images/hero.jpg` and `images/hero.jpg` match).
 - `bucket:` trailing slash is trimmed automatically.
-- If `assets.yaml` is missing, the kit works normally -- rewriting is silently skipped.
+- If `assets.yaml` is missing, the kit works normally and rewriting is skipped.
 
 ### Accessing CMS Content in Lua
 
@@ -1253,8 +1280,8 @@ end
 
 Content is also available through HTTP:
 
-- `GET /fcms` -- List all slugs across all CMS kits.
-- `GET /fcms/{ns}/{name}/{slug}` -- Get parsed content for a specific slug (agent_context is stripped).
+- `GET /fcms`: List all slugs across all CMS kits.
+- `GET /fcms/{ns}/{name}/{slug}`: Get parsed content for a specific slug (`agent_context` is stripped).
 - Writes: `POST` / `PUT` `/fcms/{ns}/{name}/...` (Lua `sn.cms` is get+list only).
 
 ### Complete CMS Template Example
@@ -1331,13 +1358,13 @@ end
 
 ### Hot-Reload
 
-Changes to `.md` files are watched while the harness is running. When a Markdown file is saved, the content cache updates incrementally without requiring a restart. Note that hot-reload updates use the fast path, which means `full_html` is not re-generated during hot-reload -- it is only populated on cold start (harness restart).
+Changes to `.md` files are watched while the harness is running. When a Markdown file is saved, the content cache updates incrementally without requiring a restart. Note that hot-reload updates use the fast path, so `full_html` is populated only on cold start (harness restart).
 
 ---
 
 ## Skill Twins
 
-Every code file in a kit can have a corresponding "skill twin" -- a `.md` file with the same name plus a `.md` suffix. For example, `process-payment.lua` has a skill twin at `process-payment.lua.md`.
+Every code file in a kit can have a corresponding "skill twin" (a `.md` file with the same name plus a `.md` suffix). For example, `process-payment.lua` has a skill twin at `process-payment.lua.md`.
 
 Skill twins are **not CMS content**. They are documentation files designed to provide persistent context for AI agents (like Claude) that work with the code. The harness auto-spawns empty skill twins for new files.
 
@@ -1357,8 +1384,8 @@ When an AI agent needs to understand, modify, or debug a flow, the skill twin pr
 | Code File | Skill Twin |
 |-----------|-----------|
 | `fl/process-payment.lua` | `fl/process-payment.lua.md` |
-| `cn/stripe.lua` | `cn/stripe.lua.md` |
-| `md/invoice.lua` | `md/invoice.lua.md` |
+| `lib/stripe.lua` | `lib/stripe.lua.md` |
+| `lib/invoice.lua` | `lib/invoice.lua.md` |
 | `fm/payment.yaml` | `fm/payment.yaml.md` |
 | `pg/dashboard.yaml` | `pg/dashboard.yaml.md` |
 | `tp/dashboard.gohtml` | `tp/dashboard.gohtml.md` |
@@ -1381,9 +1408,9 @@ webhook, or direct API call.
 
 ## Dependencies
 - Secret: stripe_api_key (Stripe live/test API key)
-- Connector: cn/stripe.lua
+- Library: lib/stripe.lua
 - Database: payments table, invoices table
-- Module: md/invoice.lua (for invoice status updates)
+- Library: lib/invoice.lua (for invoice status updates)
 
 ## Data Flow
 1. Receives invoice_id and amount from trigger
@@ -1546,7 +1573,7 @@ If your kit needs to expose functionality through multiple interfaces (CLI, REST
 2. **Document everything with skill twins**: Keep an up-to-date `.md` skill twin for each code file.
 3. **Version semantically**: Follow semver in `kit.yaml` and bump versions on every meaningful change.
 4. **Isolate databases**: Use kit-scoped databases. Import explicitly when cross-kit access is needed.
-5. **Handle errors gracefully**: Use `pcall()` for risky operations and always implement the `failed(err)` callback.
+5. **Handle errors gracefully**: Use `pcall()` for risky operations and inspect the structured error (`err.code`, `err.message`, `err.retryable`).
 6. **Log important events**: Use `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`) at appropriate levels for debugging and operational visibility.
 7. **Test flows thoroughly**: Write `_test.lua` files for all critical business logic.
 8. **Validate user input**: Examine form data and webhook payloads before you process them.

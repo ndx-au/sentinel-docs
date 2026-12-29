@@ -155,14 +155,15 @@ data_plane:
 
 The following configuration must never be placed in `sentinel.yaml`. They belong in `.sentinel/config.json` or environment variables:
 
-- `api.port` -- Machine-specific (different developers use different ports).
-- `api.tokens` -- Security credentials (never commit to git).
-- `log.level`, `log.format` -- Developer preference.
-- `tls.*` -- Machine-specific certificates and hostnames.
-- `vault_passphrase` -- Secret (never commit to git).
-- `state.*` -- Machine-specific database configuration.
-- `lua.*` -- Machine-specific performance tuning.
-- `marketplace.*` -- Per-user authentication and licensing.
+- `api.port`: Machine-specific (different developers use different ports).
+- `api.tokens`: Security credentials (never commit to git).
+- `log.level`, `log.format`: Developer preference.
+- `tls.*`: Machine-specific certificates and hostnames.
+- `vault_passphrase`: Secret (never commit to git).
+- `state.*`: Machine-specific database configuration.
+- `lua.*`: Machine-specific execution configuration.
+- `outbound.*`: Operator-owned outbound HTTP allowlists and credential rules.
+- `marketplace.*`: Per-user authentication and licensing.
 
 ### Examples
 
@@ -200,7 +201,7 @@ hotreload:
 
 **Location:** `.sentinel/config.json` inside the project directory (for example `my-project/.sentinel/config.json`)
 
-**Purpose:** Machine-specific infrastructure configuration. Everything in this file describes how the harness runs on this particular machine -- ports, security, performance tuning, database configuration, and marketplace credentials.
+**Purpose:** Machine-specific infrastructure configuration. Everything in this file describes how the harness runs on this particular machine: ports, security, execution limits, outbound policy, database configuration, and marketplace credentials.
 
 **Tracked in git:** No. The `.sentinel/` directory is gitignored by default. This file must never be committed because it contains security-sensitive configuration (tokens, passphrases) and machine-specific values (ports, paths, hostnames).
 
@@ -238,7 +239,6 @@ The following is the complete configuration schema with every field documented, 
     "state_passphrase": ""
   },
   "lua": {
-    "pool_size": 10,
     "registry_size": 256,
     "execution_timeout": 30
   },
@@ -308,9 +308,9 @@ The following is the complete configuration schema with every field documented, 
 |-------|------|---------|-------------|
 | `data_dir` | string | `".sentinel"` | Directory where Sentinel stores all runtime data: databases, caches, PID files, certificates, and logs. Relative to the project root. You rarely need to change this. |
 | `keyhole` | string | `"blocked"` | Default-kit escape hatch. Only matters when `sentinel.yaml` sets `default_kit`. `blocked` disables the normal `/kt/...` kit scheme on the root router (the default kit owns `GET /*` for pages). **`GET /hl/kt`** still lists kits. `header` leaves normal kit routes in place but requires `X-Sentinel-Keyhole` plus a valid Bearer token. Any other non-empty slash-free value is treated as a URL prefix, so `"_"` exposes the normal kit routes under `/_/kt/...`. See [Harness HTTP route reference](/harness-http-routes). |
-| `vault_passphrase` | string | `""` | Passphrase for encrypting the vault database. Can also be set through `SENTINEL_VAULT_PASSPHRASE` environment variable (recommended -- the env var is more secure than storing the passphrase in a file). When both are set, the environment variable takes precedence. |
+| `vault_passphrase` | string | `""` | Passphrase for encrypting the vault database. Can also be set through `SENTINEL_VAULT_PASSPHRASE` environment variable (recommended, because the environment variable is more secure than storing the passphrase in a file). When both are set, the environment variable takes precedence. |
 
-#### log -- Harness Log Output
+#### log (Harness Log Output)
 
 Controls the harness process's own log output (what you see in the terminal or log files).
 
@@ -319,7 +319,7 @@ Controls the harness process's own log output (what you see in the terminal or l
 | `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, Lua VM pool operation, and file watcher event. |
 | `log.format` | string | `"text"` | Log output format. One of: `text` (human-readable with timestamps), `json` (structured JSON objects, one per line). Use `json` in production for log aggregation systems like ELK, Datadog, or Loki. |
 
-#### api -- HTTP API Server
+#### api (HTTP API Server)
 
 Controls the main HTTP API server that the harness exposes.
 
@@ -330,25 +330,25 @@ Controls the main HTTP API server that the harness exposes.
 | `api.tokens` | string[] | `[]` | List of valid bearer tokens for API authentication. When `debug_mode` is `false`, at least one token is required. Use tokens with at least 64 cryptographically random characters. Multiple tokens allow different clients to use different credentials (and you can rotate one without disrupting others). |
 | `api.ip_whitelist` | string[] | `[]` | List of allowed IP addresses or CIDR ranges. When non-empty, only requests from listed IPs are accepted, even if they provide a valid token. Supports both individual IPs (`192.168.1.1`) and CIDR notation (`10.0.0.0/8`). When empty, all IPs are allowed (subject to token auth). |
 
-#### ip_filters -- Harness and wp-proxy CIDR rules
+#### ip_filters (Harness and wp-proxy CIDR rules)
 
 Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `sn.fs.*` uses a separate rooted workspace confinement plane (`internal/fsroot`).
 
 Do not confuse `ip_filters` with `api.ip_whitelist` (debug-mode catch-all on the harness API).
 
-#### tls -- Transport Layer Security
+#### tls (Transport Layer Security)
 
 Controls HTTPS/TLS encryption for the API server.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `tls.enabled` | bool | `false` | Enable TLS. When `true`, the harness starts an more HTTPS listener on `tls.port`. The HTTP listener on `api.port` continues to operate. |
+| `tls.enabled` | bool | `false` | Enable TLS. When `true`, the harness starts an HTTPS listener on `tls.port`. The HTTP listener on `api.port` continues to operate. |
 | `tls.port` | int | `8443` | TCP port for the HTTPS listener. Must not conflict with `api.port`. Valid range: 1-65535. |
 | `tls.cert_dir` | string | `""` | Directory where CA and server certificates are stored. If empty, defaults to `{data_dir}/certs/` (typically `.sentinel/certs/`). The harness auto-generates a self-signed CA and server certificate on first start if they do not exist. |
 | `tls.hosts` | string[] | `["localhost"]` | DNS hostnames to include in the server certificate's Subject Alternative Name (SAN) field. Add all hostnames that clients will use to connect (for example `harness-01.internal`, `myhost.example.com`). |
 | `tls.ips` | string[] | `["127.0.0.1"]` | IP addresses to include in the server certificate's SAN field. Add all IPs that clients will use to connect. Each value must be a valid IP address. |
 
-#### state -- State Database
+#### state (State Database)
 
 Controls the SQLite state database where execution history, trigger state, and operational data are stored.
 
@@ -358,17 +358,74 @@ Controls the SQLite state database where execution history, trigger state, and o
 | `state.encrypt_db` | bool | `false` | Enable SQLCipher encryption for the state database. When `true`, the state database is encrypted at rest using the passphrase from `SENTINEL_STATE_PASSPHRASE` (or `SENTINEL_VAULT_PASSPHRASE` as fallback). |
 | `state.state_passphrase` | string | `""` | Passphrase for state database encryption. **Important:** Set this only through the `SENTINEL_STATE_PASSPHRASE` environment variable. Do not store it in the configuration file. The configuration file field exists for internal loading purposes. |
 
-#### lua -- Lua VM Configuration
+#### lua (Lua Runtime Configuration)
 
-Controls the Lua virtual machine pool that executes flows.
+Controls single-use Lua VM execution parameters.
+Sentinel compiles flows and libraries once per immutable catalog generation (`flowcatalog`) and creates a fresh single-use `LState` for each invocation.
+There is no `lua.pool_size` VM pool.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `lua.pool_size` | int | `10` | Maximum number of Lua VM instances (LStates) in the pool. Each concurrent flow execution requires one VM instance. If all instances are in use, new execution requests queue until one becomes available. Increase this for projects with many concurrent flows. Minimum: 1. |
-| `lua.registry_size` | int | `256` | Initial registry size for new Lua VM instances. The registry is where Lua stores references to tables, functions, and userdata. Larger values use more memory per VM. They can improve performance for flows with many Lua objects. Minimum: 1. |
-| `lua.execution_timeout` | int | `30` | Default execution timeout in seconds. If a flow's `main()` function does not return within this time, the execution is terminated and the `failed(err)` callback is invoked. There is no `flows.overrides.timeout_ms` in `sentinel.yaml`. Minimum: 1. |
+| `lua.registry_size` | int | `256` | Initial registry size for each fresh Lua VM instance. Larger values use more memory per invocation and can reduce resizing for flows with many Lua objects. Minimum: 1. |
+| `lua.execution_timeout` | int | `30` | Default execution timeout in seconds. If a flow's `return function(ctx)` does not finish within this time, the harness cancels the invocation. There is no `flows.overrides.timeout_ms` in `sentinel.yaml`. Minimum: 1. |
 
-#### ws -- WebSocket Bus
+Baseline per-invocation Lua resource budgets (`flowrun.Limits`, shared across the root invocation and synchronous child calls):
+
+| Budget | Default | Scope |
+|--------|---------|-------|
+| `MaxHostCalls` | `256` | Total observed host capability operations across root and children |
+| `MaxChildCalls` | `64` | Total `sn.flow.call` invocations across root and children |
+| `MaxTransferBytes` | `16 MiB` (`16777216`) | Aggregate bytes in plus bytes out across observed host calls |
+| `Timeout` | `30s` | Root invocation deadline |
+| `MaxDepth` | `8` | Maximum nested child call depth |
+| `MaxOutputBytes` | `1 MiB` (`1048576`) | Maximum serialized return value size |
+| `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
+| `MaxConcurrency` | `4` | Maximum concurrent child operations |
+
+Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+
+#### outbound (Server Outbound HTTP Allowlist and Credentials)
+
+Controls operator-owned outbound HTTP egress and credential injection for Lua `sn.http` and `sn.mail` calls.
+Unconfigured projects remain default-deny and public-only.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `outbound.origins` | string[] | `[]` | Exact allowlisted HTTPS origins (with optional canonical path prefixes) that Lua `sn.http` can call. |
+| `outbound.allow_private` | bool | `false` | Server-only flag. Allows outbound requests to private/RFC1918 destinations that are also allowlisted in `outbound.origins`. |
+| `outbound.allow_insecure_loopback` | bool | `false` | Development builds only (`-tags dev`). Allows `http://127.0.0.1` or `http://[::1]` targets listed in `outbound.origins`. Ignored in production builds. |
+| `outbound.credentials` | `map[string][]CredentialRule` | `{}` | Maps each secret name (referenced by `sn.secret.ref("<name>")`) to one or more credential rules. Each rule has `kind` (`"bearer"`, `"header"`, or `"basic"`), optional `header` (required for `kind: "header"`), optional `username` (required for `kind: "basic"`), and `origins` (exact allowed origins or `smtp://host:port`). |
+
+On NDX Sentinel Server, secret values resolve from `.sentinel/secrets.json` first (a private `0600` JSON map of secret name to string) and fall back to the encrypted Vault (`VaultManager`) when a key is not present in `.sentinel/secrets.json`.
+
+**Example Server `.sentinel/config.json` outbound block:**
+
+```json
+{
+  "outbound": {
+    "origins": ["https://api.example.com"],
+    "allow_private": false,
+    "allow_insecure_loopback": false,
+    "credentials": {
+      "crm_token": [
+        {
+          "kind": "bearer",
+          "origins": ["https://api.example.com"]
+        }
+      ],
+      "crm_api_key": [
+        {
+          "kind": "header",
+          "header": "X-Api-Key",
+          "origins": ["https://api.example.com/v1"]
+        }
+      ]
+    }
+  }
+}
+```
+
+#### ws (WebSocket Bus)
 
 Controls the WebSocket subsystem used for real-time communication between the harness, dashboard, and connected clients.
 
@@ -387,21 +444,21 @@ Controls the WebSocket subsystem used for real-time communication between the ha
 
 Cross-origin browser upgrades to `/ws` are allowed only for same-origin requests, loopback origins, or origins explicitly listed in the API CORS configuration. When `ws.enabled` is `false`, upgrade requests are rejected but admin management endpoints remain available so operators can enable the subsystem from the dashboard.
 
-#### logging -- Detailed Logging Configuration
+#### logging (Detailed Logging Configuration)
 
-Controls fine-grained logging for connectors, triggers, and log rotation.
+Controls fine-grained logging for outbound HTTP calls, triggers, and log rotation.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `logging.connectors.enabled` | bool | `true` | Enable logging of connector (external API) calls. When enabled, every `sn.cn.*` call in Lua flows is logged with timing, status, and (depending on level) request/response details. |
-| `logging.connectors.level` | string | `"smart"` | Connector logging verbosity. Options: `smart` (log errors and slow calls above threshold), `verbose` (log every call with full details), `off` (no connector logging). |
-| `logging.connectors.slow_threshold_ms` | int | `1000` | In `smart` mode, connector calls that take longer than this many milliseconds are logged as slow calls. Useful for identifying performance bottlenecks in external API integrations. |
+| `logging.connectors.enabled` | bool | `true` | Enable logging of outbound external HTTP calls (`sn.http`). When enabled, calls are logged with timing, status, and (depending on level) request/response details. |
+| `logging.connectors.level` | string | `"smart"` | Outbound HTTP logging verbosity. Options: `smart` (log errors and slow calls above threshold), `verbose` (log every call with full details), `off` (no outbound HTTP logging). |
+| `logging.connectors.slow_threshold_ms` | int | `1000` | In `smart` mode, outbound calls that take longer than this many milliseconds are logged as slow calls. Useful for identifying performance bottlenecks in external API integrations. |
 | `logging.triggers.enabled` | bool | `true` | Enable logging of trigger events (cron fires, webhook receipts, event emissions). |
 | `logging.rotation.max_db_size_mb` | int | `100` | Maximum size of the log database in megabytes before rotation occurs. When the database exceeds this size, older records are archived and the main database is compacted. |
 | `logging.rotation.max_log_age_days` | int | `30` | Maximum age of log records in days. Records older than this are archived during rotation. |
 | `logging.rotation.archive_path` | string | `".sentinel/archive/"` | Directory where archived log databases are stored during rotation. |
 
-#### marketplace -- Sentinel Kit Marketplace
+#### marketplace (Sentinel Kit Marketplace)
 
 Controls integration with the Sentinel Kit Marketplace (SKM) for installing, updating, and licensing kits.
 
@@ -414,9 +471,9 @@ Controls integration with the Sentinel Kit Marketplace (SKM) for installing, upd
 | `marketplace.telemetry_enabled` | bool | `true` | Allow sending anonymized system information (OS, architecture, Sentinel version) with occupy requests. No project data or secrets are ever included. |
 | `marketplace.next_check` | string | `""` | ISO 8601 timestamp for an optional check-in schedule. Occupy uses an in-memory heartbeat (~15s retry) and does not write this field. |
 
-#### smtp -- Native harness mailer
+#### smtp (Native harness mailer)
 
-Harness mailer for license and ops notices. This is not Lua `sn.cn.smtp`.
+Harness mailer for license and ops notices. This is separate from Lua `sn.mail`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -429,7 +486,7 @@ Harness mailer for license and ops notices. This is not Lua `sn.cn.smtp`.
 | `smtp.to` | string[] | `[]` | Recipient list. |
 | `smtp.license_notices` | bool | `false` | Send license/occupy notices through this mailer. |
 
-#### mcp -- Harness MCP sidecar
+#### mcp (Harness MCP sidecar)
 
 Used when `sentinel harness start --mcp` is set. Empty `risk_classes` means the CLI default (`read,validate`) unless `--mcp-risk` overrides it.
 
@@ -459,7 +516,7 @@ Command-line flag  >  Environment variable  >  config.json  >  Built-in default
 
 Environment variables use the `SENTINEL_` prefix. **Only allowlisted variables** are loaded into harness config. Any other `SENTINEL_*` variable in the process environment is ignored (and listed in load diagnostics if unmarshal fails).
 
-**Never** set `SENTINEL_API` on the harness process — it breaks startup. Use `HARNESS_URL` or `SENTINEL_HOST` in operator `.env` for API clients only.
+**Never** set `SENTINEL_API` on the harness process, because it breaks startup. Use `HARNESS_URL` or `SENTINEL_HOST` in operator `.env` for API clients only.
 
 Allowlisted mappings:
 
@@ -738,39 +795,43 @@ To enable structured audit logging suitable for a SIEM or log aggregation system
 
 ---
 
-## Lua VM Configuration
+## Lua Runtime Configuration
 
-The Lua VM pool is one of the most important performance-related configuration. Understanding how it works helps you tune it correctly.
-
-**How the pool works:**
-
-Sentinel maintains a pool of initialized Lua VMs (LStates). For each execution, the harness takes a VM from the pool and loads the flow. After execution, it returns the VM to the pool. This avoids creating and destroying a VM for each run.
+Sentinel compiles flows and libraries once per immutable catalog generation (`flowcatalog`) into shared `*lua.FunctionProto` values.
+Each flow execution runs in a fresh, single-use `LState` with zero VM pooling (`lua.pool_size` is retired).
 
 **Tuning guidelines:**
 
 | Setting | Small project (< 5 kits) | Medium project (5-20 kits) | Large project (20+ kits) |
 |---------|--------------------------|----------------------------|--------------------------|
-| `pool_size` | 5 | 10 (default) | 20-50 |
 | `registry_size` | 128 | 256 (default) | 512 |
 | `execution_timeout` | 30 (default) | 30 (default) | 60 |
 
-- **pool_size**: Set the pool size for the expected number of concurrent flow executions. For 3 simultaneous cron triggers and occasional manual runs, a pool of 5-10 is sufficient. For bursts of webhook traffic, increase the pool size.
-
-- **registry_size**: Increase this if your flows create many Lua tables, closures, or userdata objects. The default of 256 is sufficient for most flows. Memory impact: approximately 2 KB per registry slot per VM instance.
-
+- **registry_size**: Increase this if your flows create many Lua tables, closures, or userdata objects. The default of 256 is sufficient for most flows.
 - **execution_timeout**: This value limits how long a flow can run. Slow external APIs can need longer timeouts. Set a default that supports those calls. Use shorter timeouts for quick operations.
 
-**Example -- high-concurrency configuration:**
+**Example configuration for long-running external calls:**
 
 ```json
 {
   "lua": {
-    "pool_size": 25,
     "registry_size": 512,
     "execution_timeout": 60
   }
 }
 ```
+
+### Flow Cron Sidecar Policies (`fl/<name>.yaml`)
+
+Optional fields on cron triggers in `fl/<name>.yaml` control overlap, misfire handling, and start jitter:
+
+| Field | Values / Type | Default | Behavior |
+|-------|---------------|---------|----------|
+| `timezone` | IANA timezone string | `"UTC"` | Schedule timezone |
+| `overlap` | `skip` or `allow` | `"skip"` | Skip a scheduled occurrence if a previous execution of the trigger is still running |
+| `misfire` | `coalesce` or `drop` | `"coalesce"` | Coalesce missed slots into the latest occurrence, or drop occurrences older than `max_lateness_seconds` |
+| `max_lateness_seconds` | non-negative int | `0` (unlimited) | Maximum allowed lateness when `misfire` is `drop` |
+| `jitter_seconds` | non-negative int | `0` | Upper bound for deterministic start jitter in seconds |
 
 ---
 
@@ -789,9 +850,9 @@ These are harness logs. The terminal shows them for foreground operation. The sy
 | `info` | Warnings plus normal operational events (harness started, kit loaded, flow executed). **Recommended for production.** |
 | `debug` | Everything, including internal details of every HTTP request, Lua pool checkout/return, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
 
-### Connector Logging (logging.connectors.*)
+### Outbound HTTP Logging (logging.connectors.*)
 
-Logs every external API call made by Lua flows through the `sn.cn.*` connector interface.
+Logs external HTTP API calls made by Lua flows through `sn.http`.
 
 - **`smart` mode** (default): Logs only errors and calls that exceed `slow_threshold_ms`. This gives you visibility into problems without flooding the logs during normal operation.
 - **`verbose` mode**: Logs every connector call with full timing, URL, status code, and response size. Useful during development to understand exactly what external calls your flows are making.
@@ -868,7 +929,6 @@ The WebSocket subsystem is disabled by default. Administrators can enable it in 
 
 | Setting | Development | Small Production | Large Production |
 |---------|-------------|-----------------|------------------|
-| `lua.pool_size` | 5 | 10 | 25-50 |
 | `lua.execution_timeout` | 30 | 30 | 60-120 |
 | `state.busy_timeout` | 5000 | 5000 | 10000-15000 |
 | `ws.max_connections` | 10 | 50 | 200-500 |
@@ -890,7 +950,7 @@ The state database uses SQLite with WAL (Write-Ahead Logging) mode for good conc
 
 ### Memory Usage
 
-Each Lua VM instance uses approximately 1-5 MB of memory depending on `registry_size` and the complexity of loaded modules. With the default pool size of 10, the Lua subsystem uses approximately 10-50 MB of RAM. Adjust `pool_size` based on available memory.
+Sentinel compiles flow and library prototypes once per catalog generation (`flowcatalog`) and allocates a fresh single-use `LState` per active invocation. Memory scales with active concurrent executions and `lua.registry_size`, and is reclaimed when each invocation ends.
 
 ---
 
@@ -922,7 +982,6 @@ The audit command checks the project structure and configuration for common issu
 | `api.tokens cannot be empty in production mode` | Debug mode is off but no tokens configured. | Add tokens or enable debug mode. |
 | `debug mode is disabled in production builds` | Release build with debug_mode: true. | Set debug_mode to false and configure tokens. |
 | `tls.port conflicts with api.port` | Both set to the same port number. | Use different port numbers. |
-| `invalid lua.pool_size 0: must be at least 1` | Pool size set to zero or negative. | Set to at least 1. |
 
 ---
 
@@ -954,7 +1013,7 @@ cp .sentinel/vault.db /secure-backups/vault-$(date +%Y%m%d).db
 ./sentinel harness start -p /path/to/project --daemon
 ```
 
-**Kit database backup (online -- harness can be running):**
+**Kit database backup (online, harness can remain running):**
 
 ```bash
 ./sentinel db backup --kit acme.billing --output /backups/acme.billing-$(date +%Y%m%d).db
@@ -1010,7 +1069,7 @@ cp /secure-backups/vault-20260306.db .sentinel/vault.db
 - [ ] **Enable TLS**: Set `tls.enabled` to `true`. Configure `tls.hosts` and `tls.ips` with all valid names and addresses.
 - [ ] **Set IP whitelists**: If behind a load balancer, restrict to the load balancer's IPs.
 - [ ] **Disable debug logging**: Set `log.level` to `info` or `warn`. Set `log.format` to `json` for log aggregation.
-- [ ] **Tune Lua VM**: Set `lua.pool_size` based on expected concurrency. Review `lua.execution_timeout`.
+- [ ] **Review Lua limits**: Check `lua.execution_timeout` and baseline resource budgets (`MaxHostCalls`, `MaxChildCalls`, `MaxTransferBytes`).
 - [ ] **Configure log rotation**: Set appropriate `max_db_size_mb` and `max_log_age_days` for your retention policy.
 - [ ] **Test secrets**: Make sure that flows can access all required vault secrets.
 - [ ] **Test all flows**: Run each flow manually. Make sure that it produces the expected result.
@@ -1130,8 +1189,8 @@ Common causes:
 3. **Enable all three security layers in production**: Authentication (tokens), encryption at rest (vault + state passphrase), and encryption in transit (TLS).
 4. **Use strong credentials**: Minimum 64-character random tokens, minimum 32-character random passphrases.
 5. **Enable structured logging in production**: Set `log.format` to `json` for compatibility with log aggregation systems.
-6. **Tune the Lua pool for your workload**: Set `lua.pool_size` based on expected concurrent flow executions.
-7. **Use `smart` connector logging**: It captures errors and slow calls without the volume of `verbose` mode.
+6. **Configure outbound allowlists explicitly**: List allowed HTTPS origins and credential rules under `outbound` in `.sentinel/config.json`.
+7. **Use `smart` outbound HTTP logging**: It captures errors and slow calls without the volume of `verbose` mode.
 8. **Back up the vault regularly**: The vault contains secrets that cannot be recovered without a backup.
 9. **Rotate credentials quarterly**: Schedule rotation for tokens, passphrases, and certificates.
 10. **Test your recovery procedure**: Periodically make sure that you can restore from backups and that all passphrases are still available.
@@ -1145,26 +1204,35 @@ Companion enforces private `0700` permissions on `.sentinel/` and `0600` permiss
 
 ### Outbound HTTPS allowlisting and secrets
 
-Configure outbound CRM and API access in `.sentinel/config.json`:
+Configure outbound CRM and API access in `.sentinel/config.json` using the `map[string][]CredentialRule` schema:
 
 ```json
 {
   "outbound": {
     "origins": ["https://crm.example.com"],
+    "allow_insecure_loopback": false,
     "credentials": {
-      "crm_token": {
-        "secret": "CRM_API_KEY",
-        "origins": ["https://crm.example.com"],
-        "header": "Authorization",
-        "prefix": "Bearer "
-      }
+      "crm_token": [
+        {
+          "kind": "bearer",
+          "origins": ["https://crm.example.com"]
+        }
+      ],
+      "crm_api_key": [
+        {
+          "kind": "header",
+          "header": "X-Api-Key",
+          "origins": ["https://crm.example.com"]
+        }
+      ]
     }
   }
 }
 ```
 
-Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of names to strings.
-Flows reference credentials through opaque `sn.secret.ref` handles.
+Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of secret names to strings (for example `{"crm_token": "..."}`).
+Each credential rule uses `kind` (`"bearer"`, `"header"`, or `"basic"`), optional `header` (for `"header"`), optional `username` (for `"basic"`), and `origins`.
+Flows reference credentials through opaque `sn.secret.ref("<name>")` handles.
 The secret listing endpoint returns secret names only.
 For local development builds only, `outbound.allow_insecure_loopback` permits loopback HTTP targets.
 Production builds deny insecure loopback requests.

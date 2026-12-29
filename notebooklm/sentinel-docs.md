@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-27T05:46:44Z"
+  at: "2026-12-29T15:02:21Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -612,7 +612,7 @@ You write workflow logic in Lua. Sentinel runs the workflows and manages their t
 - **Git-native by design.** Your entire project lives in a plain directory that you commit to Git. There is no separate database of workflow definitions, no export/import dance, no configuration drift. Git is the source of truth.
 - **Single binary deployment.** The `sentinel` binary embeds Lua, SQLite, an encrypted vault, a web server, and a cron scheduler. A WebSocket bus is available when `ws.enabled` is true in `.sentinel/config.json`. You copy the binary to a host and point it at an SRE folder.
 - **AI-first architecture.** Every code file gets an auto-generated `.md` "skill twin" that provides persistent context for AI agents. The HTTP API uses a brevity regime (short two-character endpoints like `/fl`, `/ex`, `/lg`) optimized for token-efficient consumption by language models. Sentinel is designed to be operated by humans and AI agents equally well.
-- **Kit-based modularity.** Logic is organized into "kits" -- self-contained directories with their own flows, forms, databases, connectors, and web pages. Kits are the unit of reuse: you can share them, install them from a marketplace, or compose multiple kits in one project.
+- **Kit-based modularity.** Logic is organized into "kits", which are self-contained directories with their own flows, libraries, forms, databases, and web pages. Kits are the unit of reuse: you can share them, install them from a marketplace, or compose multiple kits in one project.
 
 ---
 
@@ -635,9 +635,9 @@ You do not modify the harness. It is a compiled binary that you download or buil
 
 #### The SRE (Sentinel Runtime Environment)
 
-The SRE is just a folder -- your project directory. It contains:
-- `sentinel.yaml` -- your project's identity (name, version, description).
-- `.sentinel/` -- machine-local state (configuration, vault, databases) that is gitignored.
+The SRE is a plain folder (your project directory). It contains:
+- `sentinel.yaml`: Your project's identity (name, version, description).
+- `.sentinel/`: Machine-local state (configuration, vault, databases) that is gitignored.
 - Kit directories (for example `sn.core-agent/`, `acme.billing/`) containing all your logic.
 
 A Git repository can contain multiple SREs in subfolders. The default model places one SRE at the repository root. You can use `-p` to place each SRE in a subdirectory. Examples include `sentinel sre init -p central --wp-central` and `sentinel sre init -p edge --wp-edge`.
@@ -675,21 +675,21 @@ Triggers connect flows to events. A flow without a trigger can still be run manu
 
 #### Everything is Git-Tracked
 
-Because the SRE is a plain folder, you simply `git init`, commit your files, and push. The `.sentinel/` directory is automatically gitignored (it contains machine-specific state like databases and vault files). Everything else -- your flows, kit manifests, forms, pages, connector definitions -- lives in Git. Deployment is `git pull` followed by a restart.
+Because the SRE is a plain folder, you run `git init`, commit your files, and push. The `.sentinel/` directory is automatically gitignored because it contains machine-specific state such as databases and vault files. Everything else (your flows, libraries, kit manifests, forms, and pages) lives in Git. Deployment is `git pull` followed by a restart.
 
 ---
 
 ### Prerequisites
 
 **Required:**
-- **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
+- **Git:** Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
 **Operating system support:**
-- **Linux (`amd64` / `arm64`)** -- Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
-- **macOS (`arm64`, Apple Silicon)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion.
-- **OpenBSD 8.0 (`amd64`)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only; use `/hl` or `/v2/health/live` on OpenBSD.
-- **FreeBSD (`amd64` / `arm64`)** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
-- **Windows** -- Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
+- **Linux (`amd64` / `arm64`):** Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
+- **macOS (`arm64`, Apple Silicon):** Verified for NDX Sentinel Server and NDX Sentinel Companion.
+- **OpenBSD 8.0 (`amd64`):** Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only. Use `/hl` or `/v2/health/live` on OpenBSD.
+- **FreeBSD (`amd64` / `arm64`):** Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
+- **Windows:** Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
 
 **Not required for core orchestration:**
 - No Docker, no container runtime.
@@ -710,7 +710,7 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 Download the pre-built binary for your platform, or build from source:
 
 ```bash
-# If building from source (requires Go 1.26.10+):
+# If building from source (requires Go 1.27.5+):
 go build -tags dev -o sentinel ./cmd/sentinel
 
 # Verify it works:
@@ -719,7 +719,22 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Release builds substitute the git tag. There is no build-date suffix.
 ```
 
-Native Windows builds are retired; on Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
+Native Windows builds are retired. On Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
+
+Production Companion binaries (`snlite`) use a separate registration flow:
+
+```bash
+# Export device identity JSON ({"instance_id","instance_pubkey","product":"companion"})
+snlite -p ./my-project register
+
+# Install a Companion v2 credential through stdin or a private 0600 file
+snlite -p ./my-project register --license-stdin < ./companion.key
+# Or: snlite -p ./my-project register --license-file ./companion.key
+
+# Inspect status or surrender the lease when done
+snlite -p ./my-project license status
+snlite -p ./my-project license surrender
+```
 
 #### 2. Initialize a New Project
 
@@ -731,16 +746,16 @@ sentinel sre init
 **What this does:** The `init` command runs at the repository root (current working directory). It creates two categories of files:
 
 **Repo-level files** (written to cwd, skipped if they already exist):
-- `CLAUDE.md` -- AI assistant orientation for the project.
-- `.claude/skills/` -- built-in SRE guidance skills.
-- `.gitignore` -- Ignores `.sentinel/` and `_data/` directories.
-- `.gitattributes` -- Line ending normalization.
+- `CLAUDE.md`: AI assistant orientation for the project.
+- `.claude/skills/`: Built-in SRE guidance skills.
+- `.gitignore`: Ignores `.sentinel/` and `_data/` directories.
+- `.gitattributes`: Line ending normalization.
 
 **SRE-level files** (written to the path specified by `-p`/`--project`, defaults to `.`):
-- `sentinel.yaml` -- The project manifest. Contains the project name, description, and version. This file is git-tracked and defines your project's identity.
-- `.sentinel/config.json` -- Machine-local configuration (API port, log level, TLS configuration). This is gitignored because it varies per deployment.
-- `.sentinel/harness.env.example` and `.env.example` -- operator env templates.
-- `.sentinel/vault.db` -- The encrypted secret vault (created at init if a passphrase is set, otherwise on first secret write).
+- `sentinel.yaml`: The project manifest. Contains the project name, description, and version. This file is git-tracked and defines your project's identity.
+- `.sentinel/config.json`: Machine-local configuration (API port, log level, TLS configuration). This is gitignored because it varies per deployment.
+- `.sentinel/harness.env.example` and `.env.example`: Operator environment templates.
+- `.sentinel/vault.db`: The encrypted secret vault (created at init if a passphrase is set, otherwise on first secret write).
 - No kits unless you pass `--starter-kits`, `--with-bundle`, `--with-kit`, `--wp-central`, or `--wp-edge`. The `core` bundle from sre-init includes kits such as `sn.core-agent/`.
 - Optional WordPress profiles: `sentinel sre init --wp-central` installs `sn.wp-central/` and `sn.wp-preview/`. `sentinel sre init --wp-edge` installs `sn.wp-edge/`. Profile flags skip the interactive wizard.
 - Optional post-init provisioning: `sentinel sre init ... --with-kit acme.foo,acme.bar` and `sentinel sre init ... --with-bundle core,wp-central`.
@@ -767,7 +782,7 @@ sentinel harness start
 1. The harness reads `sentinel.yaml` from the specified path to identify the project.
 2. It loads `.sentinel/config.json` for machine-local configuration (including the port and logging).
 3. It scans the SRE directory for kit directories (any folder matching the `{namespace}.{name}` pattern with a `kit.yaml` file).
-4. For each discovered kit, it loads flows from `fl/`, registers connectors from `cn/`, loads modules from `md/`, and indexes forms from `fm/`.
+4. For each discovered kit, it loads flows from `fl/`, loads libraries from `lib/` and `shared/`, and indexes forms from `fm/`.
 5. It parses trigger definitions and schedules cron jobs, registers webhook endpoints, and subscribes to event channels.
 6. It starts the HTTP API server on the configured port (default 8080). The process listens on all interfaces (`:8080`). Firewall unused exposure.
 7. If `ws.enabled` is true, it starts the WebSocket bus for real-time event streaming.
@@ -796,19 +811,13 @@ This hits the health endpoint (`/hl`) and returns a structured JSON response sho
 
 #### 4. Start the Dashboard (Optional)
 
-Open a second terminal:
+Open a second terminal and run the standalone `sentinel-dash` binary:
 
 ```bash
-sentinel dashboard start localhost:8080
+sentinel-dash start localhost:8080
 ```
 
 **What this does:** The command starts a web UI on port 9090 and attaches it to the selected harness. The dashboard is a BFF (Backend For Frontend) proxy. It provides controls for flows, executions, kits, files, and monitoring. It communicates with the harness API.
-
-You can also use the longer form:
-
-```bash
-sentinel dashboard start localhost:8080
-```
 
 Open your browser to `http://127.0.0.1:9090` to see the dashboard. The dashboard binds **loopback only** (`127.0.0.1`). Remote operators need a tunnel into that namespace.
 
@@ -947,9 +956,9 @@ A kit is a self-contained directory that groups related logic, data, and UI toge
 **Naming convention:**
 
 Kit directories follow the `{namespace}.{name}` pattern:
-- `sn.core-agent` -- namespace "sn" (Sentinel built-in), name "core-agent".
-- `acme.billing` -- namespace "acme" (your organization), name "billing".
-- `acme.notifications` -- namespace "acme", name "notifications".
+- `sn.core-agent`: Namespace "sn" (Sentinel built-in), name "core-agent".
+- `acme.billing`: Namespace "acme" (your organization), name "billing".
+- `acme.notifications`: Namespace "acme", name "notifications".
 
 The namespace helps avoid naming collisions when combining kits from different sources (your own, the marketplace, third parties).
 
@@ -958,18 +967,17 @@ The namespace helps avoid naming collisions when combining kits from different s
 ```
 acme.billing/
   kit.yaml           # Kit manifest (name, description, version, dependencies)
-  fl/                # Flows -- Lua scripts that do work
+  fl/                # Flows: Lua scripts that do work
     invoice.lua
     invoice.lua.md   # Skill twin (auto-generated, AI context)
     payment.lua
     payment.lua.md
-  cn/                # Connectors -- reusable service wrappers
+  lib/               # Kit-local Lua libraries (loaded with require("<name>"))
     stripe.lua
-  md/                # Modules -- shared Lua libraries
     currency.lua
-  fm/                # Forms -- YAML-defined web forms
+  fm/                # Forms: YAML-defined web forms
     new-invoice.yaml
-  pg/                # Pages -- YAML-defined web UI pages
+  pg/                # Pages: YAML-defined web UI pages
     dashboard.yaml
   tp/                # Go HTML templates (kit pages / fcms render)
     home.gohtml
@@ -988,7 +996,7 @@ description: Invoice and payment processing workflows
 version: 1.0.0
 ```
 
-Flows are auto-discovered from `fl/` -- you do NOT list them in kit.yaml.
+Flows are auto-discovered from `fl/`. You do NOT list them in `kit.yaml`.
 
 #### Triggers
 
@@ -1033,14 +1041,14 @@ queued --> running --> completed
 ```
 
 **What gets tracked:**
-- **Execution ID** -- unique identifier (for example `exec_abc123`).
-- **Flow ID** -- which flow ran (for example `sn-core-agent:hello`).
-- **Status** -- `queued`, `running`, `completed`, or `failed`.
+- **Execution ID:** Unique identifier (for example `exec_abc123`).
+- **Flow ID:** Which flow ran (for example `sn-core-agent:hello`).
+- **Status:** `queued`, `running`, `completed`, or `failed`.
 - **Start time** and **end time**.
-- **Trigger type** -- what caused the execution (manual, cron, webhook, event, form).
-- **Logs** -- all `sn.log.*` output, stored and streamable through SSE.
-- **Return value** -- whatever the flow function returned, serialized to JSON.
-- **Error** -- if failed, the error message.
+- **Trigger type:** What caused the execution (manual, cron, webhook, event, form).
+- **Logs:** All `sn.log.*` output, stored and streamable through SSE.
+- **Return value:** Whatever the flow function returned, serialized to JSON.
+- **Error:** If failed, the error message.
 
 Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable operations in `.sentinel/control.db`) and are queryable through the API.
 
@@ -1048,7 +1056,7 @@ Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable op
 
 Secrets are encrypted key-value pairs for storing sensitive data like API keys, passwords, and tokens.
 
-**Storage:** Secrets live in `.sentinel/vault.db`, encrypted with AES-256-GCM. This file is gitignored -- secrets never enter version control.
+**Storage:** Secrets live in `.sentinel/vault.db`, encrypted with AES-256-GCM. This file is gitignored so secrets never enter version control.
 
 **Setting secrets:**
 
@@ -1184,7 +1192,7 @@ Key observations:
 - SRE-level files (sentinel.yaml, .sentinel/, kits) live in the SRE path specified by `-p` (defaults to `.` for 1:1 mode).
 - Everything under `.sentinel/` is gitignored. It contains databases, secrets, and machine-specific configuration.
 - Everything else is git-tracked. Your flows, kit manifests, forms, pages, and skill twins all live in version control.
-- Kit directories are flat at the SRE root. There is no nested hierarchy -- kits sit side by side.
+- Kit directories are flat at the SRE root. There is no nested hierarchy, and kits sit side by side.
 - Flow auto-discovery means you never need to register a flow anywhere. Just put a `.lua` file in a kit's `fl/` directory.
 
 ---
@@ -1409,12 +1417,12 @@ Use this table to select the next guide for your task:
 
 ### Getting Help
 
-- **Health check** -- `curl http://localhost:8080/hl` returns a structured status of all subsystems.
-- **CLI help** -- `sentinel --help` or `sentinel [command] --help` for any subcommand.
-- **Real-time logs** -- View in the dashboard or stream through `curl http://localhost:8080/ex/{id}/lg`.
-- **System specs** -- Machine-readable YAML files live in the harness repo (`github.com/ndx-au/sentinel`, directory `system-specs/`). They are not in this docs tree.
-- **Troubleshooting** -- See [Troubleshooting and FAQ](/troubleshooting-faq) for common issues and solutions.
-- **Documentation hub** -- Return to the [Documentation Index](/index) for the full list of guides.
+- **Health check:** `curl http://localhost:8080/hl` returns a structured status of all subsystems.
+- **CLI help:** `sentinel --help` or `sentinel [command] --help` for any subcommand.
+- **Real-time logs:** View in the dashboard or stream through `curl http://localhost:8080/ex/{id}/lg`.
+- **System specs:** Machine-readable YAML files live in the harness repo (`github.com/ndx-au/sentinel`, directory `system-specs/`). They are not in this docs tree.
+- **Troubleshooting:** See [Troubleshooting and FAQ](/troubleshooting-faq) for common issues and solutions.
+- **Documentation hub:** Return to the [Documentation Index](/index) for the full list of guides.
 
 ---
 
@@ -1438,7 +1446,7 @@ Sentinel exposes one HTTP API for flows, triggers, logs, source files, secrets, 
 
 The API follows several important design principles that differ from conventional REST APIs:
 
-1. **JSON errors use HTTP 200.** Authenticated JSON handlers that call `writeError` return HTTP 200 with `{ok: false, err, code, msg, req_id}` in the body. Detect failure with `ok === false` or a present `err` field -- not HTTP status, and not "any `code` field". This is **not** always HTTP 200: preflight `OPTIONS` returns 204 when CORS middleware is wired; WebSocket upgrade when the subsystem is disabled returns 503; form HTML handlers return 4xx/5xx/302; CMS HTML render (`/fcms/render`, `/ct`) returns 4xx/5xx; git handlers return 4xx/5xx.
+1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`SYSTEM.TIMEOUT`, `TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
 
 2. **Brevity Regime.** Paths and query parameters use short names to reduce tokens in agent prompts. Example prefixes include `/fl` for flows and `/ex` for executions. Other examples include `/tr` for triggers and `/lg` for logs. Query parameters include `?lv=` for level and `?h=` for history.
 
@@ -1494,8 +1502,6 @@ All available API routes at a glance. Routes marked with (public) bypass bearer 
 | `PUT` | `/src/*` | Update source file by SRE path |
 | `GET` | `/{folder}/*` | Get source by kit folder |
 | `PUT` | `/{folder}/*` | Update source by kit folder |
-| `GET` | `/cn` | List connectors |
-| `GET` | `/md` | List modules |
 | `GET` | `/cfg/project` | Get sentinel.yaml |
 | `PUT` | `/cfg/project` | Update sentinel.yaml |
 | `GET` | `/git/info` | Git repository info |
@@ -1706,7 +1712,7 @@ Successful responses return the JSON body directly. Some endpoints include an `o
 
 #### Error Responses
 
-JSON application errors from `writeError` are returned as HTTP 200 with:
+Standard JSON application errors from `writeError` return HTTP `200` with this body:
 
 ```json
 {
@@ -1720,11 +1726,21 @@ JSON application errors from `writeError` are returned as HTTP 200 with:
 
 - **`ok`**: Always `false` on these error bodies.
 - **`err`**: Structured error code such as `AUTH.REQUIRED`, `FLOW.NOT_FOUND`, or `CMS.UNAVAILABLE`. Prefer this field for programmatic handling.
-- **`code`**: Same value as `err` (legacy alias). Do **not** treat any `code` field as failure -- success payloads can include unrelated `code` keys.
+- **`code`**: Same value as `err` (legacy alias). Do **not** treat any `code` field as failure, because success payloads can include unrelated `code` keys.
 - **`msg`**: A human-readable description of what went wrong. Suitable for logging or displaying to users.
 - **`req_id`**: A UUID v4 generated for every request. This is also returned in the `X-Request-ID` response header. Use it when reporting issues or correlating logs.
 
-**How to detect errors:** `ok === false` or a present `err` field. HTTP status is not a reliable failure signal for JSON API calls. Some surfaces (forms HTML, CMS HTML render, git, disabled WebSocket, CORS preflight) use real 4xx/5xx/204/302 status codes.
+Operational conflict, oversize, rate-limit, overload, and timeout errors preserve the same structured JSON body while returning honest HTTP status codes:
+
+| HTTP Status | Headers | Error Codes | Condition |
+|-------------|---------|-------------|-----------|
+| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE_CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
+| `413 Payload Too Large` | (none) | `PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE` | Request body exceeds configured limit |
+| `429 Too Many Requests` | `Retry-After: 1` | `AUTH.RATE_LIMIT`, `RATE_LIMITED` | Caller exceeded rate limit |
+| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
+| `504 Gateway Timeout` | (none) | `SYSTEM.TIMEOUT`, `TIMEOUT` | Execution or upstream request timed out |
+
+**How to detect errors:** Check `ok === false`, a present `err` field, and non-2xx HTTP status codes. Honor `Retry-After` headers on `429` and `503` responses. Other surfaces (forms HTML, CMS HTML render, Git, unsupported Companion routes `501`, CORS preflight `204`) also use standard HTTP status codes.
 
 ---
 
@@ -1792,9 +1808,9 @@ curl -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8080/lg?follow=true"
 ```
 
-#### Polling Interval
+#### Event Delivery
 
-The server polls for new log entries every 500 milliseconds. An SSE event can arrive up to a half-second after the server writes the log.
+`GET /lg/live` uses non-blocking in-memory push fanout (`LiveLogSubscriber`) with a bounded per-subscriber buffer (128 events) and 15-second SSE heartbeats, with zero 500 ms SQLite polling. If a subscriber falls behind, excess events drop on that subscriber channel without blocking log producers or other subscribers. Legacy per-execution endpoints (`/ex/{id}/lg`, `/lg`) poll SQLite every 500 ms when push streaming is not active.
 
 #### JavaScript Example
 
@@ -1953,7 +1969,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/hl/kt
 | `page_count` | integer | Number of registered pages |
 | `form_count` | integer | Number of registered forms |
 | `on` | boolean | Operational enable state (`kit_runtime`. Default `true`) |
-| `ic` | string | Resolved catalog icon filename under `pb/` (`kt.ic.svg`, `.png`, or `.jpg` — first match wins) |
+| `ic` | string | Resolved catalog icon filename under `pb/` (`kt.ic.svg`, `.png`, or `.jpg`, first match wins) |
 | `th` | string | Resolved card thumbnail filename (`kt.th.*`) |
 | `hr` | string | Resolved hero banner filename (`kt.hero.*`) |
 | `has_icon` | boolean | `true` when `ic` is set (legacy) |
@@ -2095,7 +2111,7 @@ Re-enables the kit in `kit_runtime` and runs a full per-kit reload (registers fl
 
 ### Flows
 
-Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua script that lives in a kit's `fl/` directory. Flows are auto-discovered -- you never list them in `kit.yaml`.
+Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua script that lives in a kit's `fl/` directory. Flows are auto-discovered. You never list them in `kit.yaml`.
 
 #### List Flows
 
@@ -2103,7 +2119,7 @@ Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua scri
 GET /fl
 ```
 
-Returns all discovered flows across all kits, along with their metadata, parameters, associated triggers, and run statistics. This is the primary endpoint for discovering what a Sentinel instance can do.
+Returns all discovered flows across all kits, along with their metadata, parameters, associated triggers, and run statistics. `GET /fl` computes `stats` (`last_run` and `run_count`) for all flows in one aggregate SQLite query (`GetAllFlowStats`) rather than per-flow queries. This is the primary endpoint for discovering what a Sentinel instance can do.
 
 **When to use:** Listing available automations, building a flow picker UI, discovering flow parameters for an AI agent.
 
@@ -2160,8 +2176,8 @@ Returns details for a single flow. Canonical HTTP path is `/fl/{ns}.{name}/{flow
 **When to use:** Inspecting a specific flow before executing it, checking its parameters or trigger configuration.
 
 **Path parameters:**
-- `{ns}.{name}` -- Kit directory (`sn.core-agent`).
-- `{flow}` -- Flow basename without `.lua` (`assistant`).
+- `{ns}.{name}`: Kit directory (`sn.core-agent`).
+- `{flow}`: Flow basename without `.lua` (`assistant`).
 
 Internal flow ID remains `{ns}-{name}:{flow}` (for example `sn-core-agent:assistant`). Slash alias `{ns}.{name}/{flow}` is also accepted by the flow manager.
 
@@ -2181,12 +2197,12 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/fl/sn.core-agent/as
 POST /fl/{ns}.{name}/{flow}/run
 ```
 
-Triggers an execution of the specified flow. The request body is passed to the flow as parameters, accessible inside the Lua `main()` function through the function's parameters or the trigger context. Flow execution is **asynchronous** -- this endpoint returns immediately with an execution ID. Use `/ex/{id}` to poll for completion, or `/ex/{id}/lg` to stream logs in real-time.
+Triggers an execution of the specified flow. The request body is passed to the flow's `return function(ctx)` as `ctx.input`. Flow execution is **asynchronous**. This endpoint returns immediately with an execution ID. Use `/ex/{id}` to poll for completion, or `/ex/{id}/lg` to stream logs in real-time.
 
 **When to use:** Running a flow on-demand from the CLI, Dashboard, or an external system. This is the "manual trigger" mechanism.
 
 **Path parameters:**
-- `{ns}.{name}/{flow}` -- Canonical kit/flow path (for example `sn.core-agent/assistant`). Colon IDs are a legacy fallback.
+- `{ns}.{name}/{flow}`: Canonical kit/flow path (for example `sn.core-agent/assistant`). Colon IDs are a legacy fallback.
 
 **Request body:** Any valid JSON object. All key-value pairs become available as flow parameters.
 
@@ -2296,7 +2312,7 @@ Returns detailed information about a specific execution, including its parameter
 **When to use:** Checking if a specific execution completed, retrieving its result, diagnosing why it failed.
 
 **Path parameters:**
-- `{id}` -- Execution ID (for example `exec_abc123`).
+- `{id}`: Execution ID (for example `exec_abc123`).
 
 **curl example:**
 ```bash
@@ -2329,7 +2345,7 @@ Streams log entries for a specific execution using Server-Sent Events. If the ex
 **When to use:** Watching a flow's progress in real-time, debugging a running flow, capturing log output for a completed execution.
 
 **Path parameters:**
-- `{id}` -- Execution ID.
+- `{id}`: Execution ID.
 
 **Query parameters:**
 
@@ -2407,7 +2423,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 GET /lg/live
 ```
 
-Streams flow, connector, and trigger logs in a unified SSE format. This provides a categorized view that the Dashboard uses for its tabbed log viewer.
+Streams flow, HTTP outbound, and trigger logs in a unified SSE format through non-blocking in-memory push fanout (drop-on-slow-consumer, 128-event bounded subscriber channel, 15-second heartbeats, zero 500 ms SQLite polling). This provides a categorized view that the Dashboard uses for its tabbed log viewer.
 
 **When to use:** Dashboard integration, categorized log viewing.
 
@@ -2626,7 +2642,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ### Webhooks
 
-Webhook endpoints are how external services (such as Stripe, GitHub, Slack, and Telegram) send data into Sentinel. Webhook routes are **auth-exempt** -- they bypass the gateway's bearer token authentication entirely. Instead, each webhook trigger defines its own authentication (`hmac`, `bearer`, `header`, CIDR allow-lists, or rate limits).
+Webhook endpoints are how external services (such as Stripe, GitHub, Slack, and Telegram) send data into Sentinel. Webhook routes are **auth-exempt**. They bypass the gateway's bearer token authentication entirely. Instead, each webhook trigger defines its own authentication (`hmac`, `bearer`, `header`, CIDR allow-lists, or rate limits).
 
 #### Global Webhook
 
@@ -2662,8 +2678,8 @@ ANY /kt/{ns}/{name}/wh/*
 Kit-scoped webhook endpoint. Functions identically to the global webhook but is namespaced under a specific kit. This allows multiple kits to define webhooks with the same path without conflicts.
 
 **Path parameters:**
-- `{ns}` -- Kit namespace (for example `sn`).
-- `{name}` -- Kit name (for example `core`).
+- `{ns}`: Kit namespace (for example `sn`).
+- `{name}`: Kit name (for example `core`).
 
 **curl example:**
 ```bash
@@ -2689,7 +2705,7 @@ Renders the form as a complete HTML page. The form definition (fields, labels, v
 **When to use:** Displaying a form to end users in a browser.
 
 **Path parameters:**
-- `{stub}` -- The form's URL stub (defined in the form YAML).
+- `{stub}`: The form's URL stub (defined in the form YAML).
 
 **curl example:**
 ```bash
@@ -2716,7 +2732,7 @@ curl -X POST http://localhost:8080/fm/contact \
   -d "email=user@example.com&message=Hello&name=Alice"
 ```
 
-**Response:** Depends on the form's `on_submit` template -- either an HTML response page or an HTTP redirect.
+**Response:** Depends on the form's `on_submit` template. It returns either an HTML response page or an HTTP redirect.
 
 #### Get Form Statistics
 
@@ -2965,7 +2981,7 @@ Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM 
 GET /sc
 ```
 
-Returns metadata for all secrets. **Secret values are never returned by this endpoint** -- only names, creation dates, and update dates.
+Returns metadata for all secrets. **Secret values are never returned by this endpoint.** It returns only names, creation dates, and update dates.
 
 **When to use:** Viewing which secrets are configured, auditing secret management.
 
@@ -3122,33 +3138,6 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 #### List Connectors / Modules
-
-```
-GET /cn
-GET /md
-```
-
-Returns all discovered connectors or modules across all kits.
-
-**When to use:** Discovering available connectors (for `sn.cn.*` calls), listing modules (for `sn.md.*` calls).
-
-**curl example:**
-```bash
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/cn
-```
-
-**Response:**
-```json
-{
-  "items": [
-    {
-      "id": "sn.tools-http.http-json",
-      "name": "slack",
-      "type": "connector"
-    }
-  ]
-}
-```
 
 ---
 
@@ -3378,7 +3367,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ### Certificates
 
-Certificate endpoints allow clients to download the Sentinel CA certificate for TLS certificate pinning. These endpoints are **unauthenticated** by design -- a client needs to retrieve the CA certificate before it can establish a trusted TLS connection.
+Certificate endpoints allow clients to download the Sentinel CA certificate for TLS certificate pinning. These endpoints are **unauthenticated** by design. A client needs to retrieve the CA certificate before it can establish a trusted TLS connection.
 
 #### Download CA Certificate
 
@@ -3457,7 +3446,7 @@ The CMS (Content Management System) provides structured access to Markdown conte
 
 CMS endpoints are available only when at least one kit in the SRE has a `ct/` subdirectory. If no kit has content, all CMS endpoints return `CMS.UNAVAILABLE`.
 
-Canonical plane prefix is **`/fcms`**. Kit path in the URL is `{ns}/{name}` (not a dotted kit name). Legacy aliases: `/cm` (JSON) and `/ct` (HTML render). Example: `GET /fcms/acme/blog/hello-world` -- not `/cm/acme.blog/hello-world`.
+Canonical plane prefix is **`/fcms`**. Kit path in the URL is `{ns}/{name}` (not a dotted kit name). Legacy aliases: `/cm` (JSON) and `/ct` (HTML render). Example: `GET /fcms/acme/blog/hello-world` (not `/cm/acme.blog/hello-world`).
 
 #### List CMS Content Slugs
 
@@ -3502,9 +3491,9 @@ Returns the fully parsed content for a specific slug. The response includes fron
 **When to use:** Rendering a blog post, displaying documentation, serving structured content to a frontend.
 
 **Path parameters:**
-- `{ns}` -- Kit namespace (for example `acme`).
-- `{name}` -- Kit name (for example `blog`). On-disk kit directory remains `{ns}.{name}`.
-- `{contentSlug}` -- Content slug, which can contain path segments (for example `hello-world` or `tutorials/getting-started`).
+- `{ns}`: Kit namespace (for example `acme`).
+- `{name}`: Kit name (for example `blog`). On-disk kit directory remains `{ns}.{name}`.
+- `{contentSlug}`: Content slug, which can contain path segments (for example `hello-world` or `tutorials/getting-started`).
 
 **curl example:**
 ```bash
@@ -3807,7 +3796,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/pg
 POST /pg
 ```
 
-Adds a new PostgreSQL connection pool. Body is `{name, url}` -- not host/port/database/user/password fields. The submitted connection URL is encrypted into the vault, and `.sentinel/data/pg_connections.json` stores only the connection name plus a vault secret reference.
+Adds a new PostgreSQL connection pool. Body is `{name, url}` (not host/port/database/user/password fields). The submitted connection URL is encrypted into the vault, and `.sentinel/data/pg_connections.json` stores only the connection name plus a vault secret reference.
 
 **curl example:**
 ```bash
@@ -4115,7 +4104,7 @@ Upgrades to a channel-specific WebSocket. Unlike the multiplexed endpoint, messa
 **When to use:** Simple, single-purpose real-time connections where envelope overhead is unnecessary. For example, a status dashboard page that only needs to show health updates.
 
 **Path parameters:**
-- `{channel}` -- Channel name (for example `status`, `notifications`, `live-data`).
+- `{channel}`: Channel name (for example `status`, `notifications`, `live-data`).
 
 **JavaScript example:**
 ```javascript
@@ -4311,7 +4300,7 @@ In that case preflight `OPTIONS` returns `204 No Content`. With the default unwi
 
 ### Best Practices
 
-1. **Examine errors in the JSON body.** `ok === false` or a present `err` field indicates a JSON application error. Those bodies use HTTP 200. HTTP status still matters for forms HTML, CMS HTML render, git, disabled WebSocket (503), and CORS preflight (204).
+1. **Examine both JSON error fields and HTTP status codes.** Standard JSON application errors return HTTP `200` with `ok === false` and an `err` field. Operational errors preserve that JSON body while returning `409` (conflict), `413` (oversize), `429` + `Retry-After` (rate limit), `503` + `Retry-After` (busy or overload), and `504` (timeout). HTTP status also applies to forms HTML, CMS HTML render, Git, unsupported Companion routes (`501`), disabled WebSocket (`503`), and CORS preflight (`204`).
 
 2. **Use ETags for source editing.** When updating source files, always include the `etag` from the GET response. This prevents accidental overwrites from concurrent editors.
 
@@ -4341,7 +4330,7 @@ Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** 
 | `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (see Capabilities below). |
 | `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
 | `GET` | `/v2/health/ready` | Readiness probe that reports whether the durable ledger database is reachable (`{"ok": true}`). |
-| `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
+| `GET` | `/v2/diagnostics` | Returns `ledger` availability, `mesh` runtime diagnostics (`null` when mesh is inactive), and the `metrics` telemetry snapshot (`LoadSnapshot`). |
 | `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
 | `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
 | `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. Supports `limit`, `cursor`, and `blobs` (`0` or `1`). |
@@ -4363,6 +4352,18 @@ Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** 
 - `mcp.stdio`, `mcp.remote`.
 
 `approval.server_validation` alone does not imply `approval.native_review`.
+
+#### `/v2/diagnostics` Metrics Snapshot (`metrics`)
+
+When load telemetry is wired on Server, `GET /v2/diagnostics` includes a `metrics` object (`LoadSnapshot`) with five top-level groups:
+
+| Field | Keys | Purpose |
+|-------|------|---------|
+| `metrics.execution` | `offered`, `admitted`, `started`, `completed`, `failed`, `rejected`, `active_roots`, `max_active_roots`, `queue_depth`, `queue_bytes` | Execution lifecycle counters, active root concurrency, and bounded queue depth |
+| `metrics.latency` | `queue_wait`, `flow_exec`, `sqlite_tx`, `http_outbound`, `license_admit` | Stage latency histograms (`count`, `sum_ms`, `max_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `buckets`) |
+| `metrics.sqlite` | `tx_count`, `busy_count`, `checkpoint_count` | SQLite transaction, busy-contention, and WAL checkpoint counters |
+| `metrics.http_outbound` | `requests`, `conn_new`, `conn_reused`, `errors` | Outbound HTTP dial/TLS new connections, connection reuse ratio (`conn_reused / (conn_new + conn_reused)`), and error counts |
+| `metrics.runtime` | `goroutines`, `heap_alloc_bytes`, `gc_cycles` | Go runtime goroutine count, heap allocation bytes, and GC cycle count |
 
 #### Durable Authoring Proposals (`/v2/proposals`)
 
@@ -4665,8 +4666,8 @@ Sentinel provides one static binary called `sentinel`. It runs Lua workflows as 
 
 The fundamental operating model is:
 
-1. You point Sentinel at a **project directory** (called an SRE -- Sentinel Runtime Environment) using the `-p` flag.
-2. The harness loads all kits, flows, connectors, modules, forms, and pages from that directory.
+1. You point Sentinel at a **project directory** (an SRE, or Sentinel Runtime Environment) using the `-p` flag.
+2. The harness loads all kits, flows, libraries, forms, and pages from that directory.
 3. It starts an HTTP API server that exposes endpoints for executing flows, managing triggers, querying logs, and more.
 4. Optionally, a web dashboard can be started alongside the harness for visual management.
 
@@ -4676,7 +4677,7 @@ Every command uses a project directory. If you omit `-p`, the command uses the c
 
 - Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `mesh`, `docs`, `approvals`, `version`.
 - Under `sentinel sre`: `init`, `validate`, `test`, `secret`, `config`, `doctor`, `flow`, `storage`, `bundle`, `kit`.
-- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `client add|list|rotate|revoke`, `operator init|passwd`, `review [<id>]`, `review --ui`, `approve <id>`, `deny <id>`, `mcp`, `register`, `audit`, `version`.
+- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `client add|list|rotate|revoke`, `operator init|passwd`, `review [<id>]`, `review --ui`, `approve <id>`, `deny <id>`, `mcp`, `register`, `license status|surrender`, `audit`, `version`.
 
 There is no `sentinel start`. Use `sentinel harness start`.
 
@@ -4686,7 +4687,7 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 #### Building from Source
 
-NDX Sentinel is written in Go. You need Go 1.27.1 or later installed on your system.
+NDX Sentinel is written in Go. You need Go 1.27.5 or later installed on your system.
 
 **Development build** (Server or Companion):
 
@@ -4703,8 +4704,11 @@ The `-tags dev` flag enables local development features and bypasses production 
 
 ```bash
 CGO_ENABLED=0 go build -ldflags="-s -w" -o snprod ./cmd/sentinel
-CGO_ENABLED=0 go build -ldflags="-s -w" -o snlite ./cmd/snlite
+CGO_ENABLED=0 go build -ldflags="-s -w -X main.companionPublicKey=<b64>" -o snlite ./cmd/snlite
 ```
+
+Release Companion builds inject the dedicated HQ Ed25519 public key through `-X main.companionPublicKey=<b64>`.
+Companion rejects release builds that omit this key or reuse the Server key.
 
 Native Windows builds are retired. Run NDX Sentinel inside WSL2 on Windows x64 hosts.
 
@@ -4731,7 +4735,7 @@ These flags are available on every command and subcommand. They are defined as p
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
-| `--project <path>` | `-p` | `.` | Path to the SRE project directory. This is the most important flag -- it tells Sentinel where to find kits, flows, configuration, and databases. Always use an absolute path in scripts and CI/CD pipelines. |
+| `--project <path>` | `-p` | `.` | Path to the SRE project directory. This is the most important flag. It tells Sentinel where to find kits, flows, configuration, and databases. Always use an absolute path in scripts and CI/CD pipelines. |
 | `--debug` | | `false` | Enable debug-level logging. When set, the harness outputs verbose log messages including kit loading details, flow registration, trigger scheduling, and internal state changes. Useful for troubleshooting startup issues or understanding execution flow. |
 | `--json` | | `false` | Output structured JSON instead of human-readable text. When enabled, all log output and command results are formatted as JSON objects. This is essential for scripting, piping output to `jq`, or integrating with log aggregation systems. |
 | `--no-color` | | `false` | Disable ANSI color codes in output. Use this when running in environments that do not support color (CI logs, file redirection, screen readers). |
@@ -4834,7 +4838,7 @@ A Git repository can contain multiple SREs in subfolders. The command creates re
 | `--force` | `false` | Overwrite existing scaffold files without prompting. |
 | `--no-input` | `false` | Use all defaults without prompting. In interactive mode, the init command asks for project name, description, and whether to enable vault encryption. |
 
-The wizard **name** field is metadata only -- it populates `sentinel.yaml` but does not affect directory names. The SRE directory is determined solely by the `-p`/`--project` flag.
+The wizard **name** field is metadata only. It populates `sentinel.yaml` and does not change directory names. The SRE directory is determined solely by the `-p`/`--project` flag.
 
 **What it creates:**
 
@@ -4933,13 +4937,14 @@ Start the harness API server. The harness discovers all kits in the project dire
 | `--mcp-port <int>` | (alias) | Deprecated alias for `--mcp-listen`. |
 | `--mcp-risk <list>` | `""` (effective `read,validate`) | Comma-separated risk classes (`read`,`validate`,`execute`,`write`,`admin`) or `all`. Flag default is empty. Effective ceiling is read+validate unless you override it. |
 | `--mcp-aliases` | `false` | Also register `sentinel_*` tool names (canonical names only by default). |
+| `--pprof-addr <addr>` | `""` | Optional literal loopback address for `net/http/pprof` handlers (`127.0.0.1:<port>` or `[::1]:<port>`). Wildcards, LAN IPs, and hostnames are rejected fail-closed. |
 
 **MCP server:** When `--mcp` is set, MCP clients attach through streamable HTTP at `http://<mcp-bind>:<mcp-listen>/`. Default risk profile is read+validate only. Pass `--mcp-risk all` for execute/write/admin tools. Canonical tool names only unless `--mcp-aliases` / `mcp.aliases`. `flow_run` waits for completion by default. Production mode requires the same auth as the harness API (Bearer token or Ed25519 signature). See **[MCP Agent Integration](/mcp-agent-integration)** for Cursor/Hermes setup, auth, resources, prompts, and the full tool list.
 
 **Required environment variables:**
 
-- `SENTINEL_VAULT_PASSPHRASE` -- Required if the vault database is encrypted.
-- `SENTINEL_STATE_PASSPHRASE` -- Required if `state.encrypt_db` is `true` in config.
+- `SENTINEL_VAULT_PASSPHRASE`: Required if the vault database is encrypted.
+- `SENTINEL_STATE_PASSPHRASE`: Required if `state.encrypt_db` is `true` in configuration.
 
 **Example output:**
 
@@ -5162,7 +5167,12 @@ Search for and install binary updates from GitHub Releases.
 
 ### Dashboard Commands
 
-The dashboard is a standalone web UI that connects to one or more harness instances. It provides visual management of flows, executions, logs, triggers, kits, forms, and secrets. The dashboard runs as its own HTTP server (default port 9090) and proxies API requests to the attached harness.
+The dashboard is a standalone web UI (`sentinel-dash`) that connects to one or more harness instances. It provides visual management of flows, executions, logs, triggers, kits, forms, and secrets. The dashboard runs as its own HTTP server (default port 9090) and proxies API requests to the attached harness.
+
+The embedded dashboard server is no longer inside `sentinel`.
+Run `sentinel-dash start`, `stop`, `status`, `restart`, and `reload` directly.
+Legacy `sentinel dashboard start|stop|status|restart|reload` commands are deprecated wrappers that forward to `sentinel-dash`.
+Headless profile and keypair commands (`attach`, `detach`, `keygen`, `add-runtime`, `remove-runtime`, `list-runtimes`) remain available under `sentinel dashboard`.
 
 The dashboard's `/rag` page is also the operator surface for Sentinel retrieval. It includes:
 - PostgreSQL connection selection for the RAG backend.
@@ -5172,12 +5182,12 @@ The dashboard's `/rag` page is also the operator surface for Sentinel retrieval.
 - Modality-aware search and test chat.
 - Lifecycle operations such as backfill, reindex, rebuild indexes, and `Re-embed Stale`.
 
-#### dashboard start
+#### sentinel-dash start
 
 Start the web dashboard server.
 
 ```bash
-./sentinel dashboard start [host:port] [flags]
+sentinel-dash start [host:port] [flags]
 ```
 
 **Flags:**
@@ -5197,50 +5207,50 @@ If you do not supply a harness address, the dashboard scans localhost ports 8080
 
 ```bash
 # Start dashboard attached to a harness
-./sentinel dashboard start localhost:8085
+sentinel-dash start localhost:8085
 
 # Start on custom port pointing to a specific harness
-./sentinel dashboard start --port 9091 --harness localhost:9000
+sentinel-dash start --port 9091 --harness localhost:9000
 
 # Start with local SRE path available for file-aware features
-./sentinel dashboard start localhost:8085 --sre-location /home/user/my-project
+sentinel-dash start localhost:8085 --sre-location /home/user/my-project
 
 # Start as background service
-./sentinel dashboard start localhost:8085 --daemon
+sentinel-dash start localhost:8085 --daemon
 ```
 
-#### dashboard stop
+#### sentinel-dash stop
 
 Stop the running dashboard process.
 
 ```bash
-./sentinel dashboard stop
+sentinel-dash stop
 ```
 
-#### dashboard status
+#### sentinel-dash status
 
 Display the dashboard status. The output includes whether it runs, its listen port, and its attached harness runtime.
 
 ```bash
-./sentinel dashboard status
+sentinel-dash status
 ```
 
-#### dashboard restart
+#### sentinel-dash restart
 
 Stop the dashboard and start a fresh process (new PID) on the same port.
 
 ```bash
-./sentinel dashboard restart [--port <int>]
+sentinel-dash restart [--port <int>]
 ```
 
 PID file: `~/.sentinel/dashboard-{port}.pid`.
 
-#### dashboard reload
+#### sentinel-dash reload
 
 Send SIGUSR1 to the dashboard. It re-reads configuration and reconnects to the harness without a new PID.
 
 ```bash
-./sentinel dashboard reload [--port <int>]
+sentinel-dash reload [--port <int>]
 ```
 
 #### dashboard attach
@@ -5323,7 +5333,7 @@ List all known runtimes, including both auto-discovered instances (from scanning
 
 ### Kit Management Commands
 
-Kits are the fundamental unit of organization in Sentinel. Each kit is a self-contained directory containing flows, connectors, modules, forms, pages, templates, and assets.
+Kits are the fundamental unit of organization in Sentinel. Each kit is a self-contained directory containing flows, libraries, forms, pages, templates, and assets.
 
 #### kit new
 
@@ -5352,8 +5362,7 @@ Scaffold a new kit directory with the standard structure.
 {namespace}.{name}/
   kit.yaml                  # Kit manifest (name, version, description)
   fl/                       # Flows directory
-  cn/                       # Connectors directory
-  md/                       # Modules directory
+  lib/                      # Kit-local Lua libraries directory
 ```
 
 **Examples:**
@@ -5522,7 +5531,7 @@ Show installed bundles and their versions.
 
 ### Flow Management Commands
 
-Flows are the core executable units in Sentinel -- Lua scripts that perform business logic, integrations, and automation.
+Flows are the core executable units in Sentinel. They are Lua scripts that perform business logic, integrations, and automation.
 
 #### flow run
 
@@ -5565,23 +5574,15 @@ handle-refund         fl/handle-refund.lua
 
 #### flow new
 
-Create a new flow file within a kit. This scaffolds a Lua file with the standard function signatures (`setup`, `main`, `cleanup`, `failed`) and a corresponding `.md` skill twin file. Use `--preset agent` for an opinionated agent starter.
+Create a new flow file within a kit. This scaffolds a Lua flow returning `return function(ctx) ... end` and a corresponding `.md` skill twin file. Use `--preset agent` for an opinionated agent starter.
 
 ```bash
 ./sentinel sre flow new <flow-name> --kit <kit-id> [--preset agent]
 ```
 
-Related presets:
-
-```bash
-./sentinel sre flow new assistant --kit sn.my-kit --preset agent
-./sentinel sre connector new lookup --kit sn.my-kit --preset tool
-./sentinel sre module new knowledge --kit sn.my-kit --preset rag
-```
-
 #### run
 
-Execute a flow immediately. This triggers the flow's `main()` function and returns the result.
+Execute a flow immediately. This invokes the flow's returned `function(ctx)` with `ctx.input` and returns the result.
 
 ```bash
 ./sentinel run <flow-id> [flags]
@@ -5597,7 +5598,7 @@ Execute a flow immediately. This triggers the flow's `main()` function and retur
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--params-json <json>` | (none) | JSON string of parameters to pass to the flow's `main()` function. |
+| `--params-json <json>` | (none) | JSON string of parameters passed to the flow as `ctx.input`. |
 | `--async` | `false` | Start the flow execution asynchronously and return the execution ID immediately instead of waiting for completion. |
 
 **Examples:**
@@ -5624,7 +5625,7 @@ Sentinel includes a built-in encrypted vault for storing sensitive values like A
 
 #### secret ls
 
-List all secrets stored in the vault. By default, only metadata (name, creation date, last updated date) is shown -- values are not displayed.
+List all secrets stored in the vault. By default, only metadata (name, creation date, last updated date) is shown. Values are not displayed.
 
 ```bash
 ./sentinel sre secret ls [flags]
@@ -5953,7 +5954,7 @@ The Sentinel Kit Marketplace (SKM) is a repository of published kits. These comm
 
 #### login
 
-Authenticate with the SKM using the OAuth 2.0 Device Code Flow. This is the same flow used by GitHub CLI and similar tools -- you are given a URL and a code to enter in your browser.
+Authenticate with the SKM using the OAuth 2.0 Device Code Flow. This is the same flow used by GitHub CLI and similar tools. You receive a URL and a code to enter in your browser.
 
 ```bash
 ./sentinel login
@@ -5996,9 +5997,9 @@ The command parses and verifies the Ed25519 signature on the key, then stores it
 
 **License key formats:**
 
-- `sk_ce_...` -- Community Edition.
-- `sk_free_...` -- Legacy community / CE prefix.
-- `sk_ent_...` -- Enterprise tier.
+- `sk_ce_...`: Community Edition.
+- `sk_free_...`: Legacy community / CE prefix.
+- `sk_ent_...`: Enterprise tier.
 
 #### register
 
@@ -6031,11 +6032,41 @@ Display information about the currently activated license, including the tier, e
 
 #### license clear
 
-Remove the stored license key from the configuration. This does not revoke the license on the marketplace server -- it only removes the local copy.
+Remove the stored license key from the configuration. This does not revoke the license on the marketplace server. It only removes the local copy.
 
 ```bash
 ./sentinel license clear
 ```
+
+#### Companion Registration and Licensing (`snlite`)
+
+NDX Sentinel Companion uses a dedicated Companion v2 trust domain (`ndx_cmp_v2_*`) and signed 72-hour offline reservations.
+
+Export the device identity JSON (`{"instance_id","instance_pubkey","product":"companion"}`):
+
+```bash
+snlite -p /path/to/sre register
+```
+
+Install a Companion v2 credential through standard input or a private file.
+Do not pass credentials as command-line arguments.
+
+```bash
+# Install from stdin
+snlite -p /path/to/sre register --license-stdin < /path/to/companion.key
+
+# Or install from a private file (regular file, not a symlink, owned by current user, mode 0600 or 0400)
+snlite -p /path/to/sre register --license-file /path/to/companion.key
+```
+
+Inspect the Companion lease state or surrender the active lease to free the slot immediately:
+
+```bash
+snlite -p /path/to/sre license status
+snlite -p /path/to/sre license surrender
+```
+
+`snlite -p <path> license status` prints `product`, `build`, `state` (`unregistered`, `registered`, `reserved`, `offline_valid`, `expired`, `surrendered`, or `revoked`), and `edition`.
 
 ---
 
@@ -6223,7 +6254,7 @@ Display help information for any command. Every command and subcommand supports 
 ./sentinel --help
 ./sentinel harness start --help
 ./sentinel sre kit new --help
-./sentinel dashboard start --help
+sentinel-dash start --help
 ```
 
 #### version
@@ -6301,7 +6332,7 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Step 3: Start the harness (dashboard is a separate process)
 ./sentinel harness start -p my-project
 # Harness: http://localhost:8080 (listens on all interfaces; firewall it)
-# Dashboard (loopback only): ./sentinel dashboard start --port 9090
+# Dashboard (loopback only): sentinel-dash start --port 9090
 
 # Step 4: Open the dashboard in your browser
 # Navigate to http://127.0.0.1:9090 to see the UI (loopback only)
@@ -6435,11 +6466,11 @@ curl -H "Authorization: Bearer <your-token>" https://localhost:8443/hl
 3. **Use `--json` for scripting** to get structured, parseable output that can be piped to `jq` or processed by other tools.
 4. **Enable `--debug` when troubleshooting** to see detailed internal logging of kit loading, flow registration, and execution steps.
 5. **Run `audit` regularly** to catch configuration issues, missing files, and structural problems before they cause runtime errors.
-6. **Use `--force-reset` sparingly** -- it kills all matching processes and deletes PID files. Only use when a clean shutdown failed.
+6. **Use `--force-reset` sparingly**: It kills all matching processes and deletes PID files. Only use it when a clean shutdown fails.
 7. **Back up data before major changes**. Use `db backup` for kit SQLite files. Use `backup` commands for PostgreSQL or folder plans.
 8. **Test flows before scheduling them** with cron triggers. First, use `sentinel run` manually. Make sure that the result is correct.
 9. **Use daemon mode in production** (`--daemon`). Manage the process with systemd, supervisord, or another service manager.
-10. **Keep the binary and SRE separate** -- Store the Sentinel binary in `/usr/local/bin` or another directory outside the SRE.
+10. **Keep the binary and SRE separate**: Store the Sentinel binary in `/usr/local/bin` or another directory outside the SRE.
 
 # Configuration Guide
 
@@ -6592,14 +6623,15 @@ data_plane:
 
 The following configuration must never be placed in `sentinel.yaml`. They belong in `.sentinel/config.json` or environment variables:
 
-- `api.port` -- Machine-specific (different developers use different ports).
-- `api.tokens` -- Security credentials (never commit to git).
-- `log.level`, `log.format` -- Developer preference.
-- `tls.*` -- Machine-specific certificates and hostnames.
-- `vault_passphrase` -- Secret (never commit to git).
-- `state.*` -- Machine-specific database configuration.
-- `lua.*` -- Machine-specific performance tuning.
-- `marketplace.*` -- Per-user authentication and licensing.
+- `api.port`: Machine-specific (different developers use different ports).
+- `api.tokens`: Security credentials (never commit to git).
+- `log.level`, `log.format`: Developer preference.
+- `tls.*`: Machine-specific certificates and hostnames.
+- `vault_passphrase`: Secret (never commit to git).
+- `state.*`: Machine-specific database configuration.
+- `lua.*`: Machine-specific execution configuration.
+- `outbound.*`: Operator-owned outbound HTTP allowlists and credential rules.
+- `marketplace.*`: Per-user authentication and licensing.
 
 #### Examples
 
@@ -6637,7 +6669,7 @@ hotreload:
 
 **Location:** `.sentinel/config.json` inside the project directory (for example `my-project/.sentinel/config.json`)
 
-**Purpose:** Machine-specific infrastructure configuration. Everything in this file describes how the harness runs on this particular machine -- ports, security, performance tuning, database configuration, and marketplace credentials.
+**Purpose:** Machine-specific infrastructure configuration. Everything in this file describes how the harness runs on this particular machine: ports, security, execution limits, outbound policy, database configuration, and marketplace credentials.
 
 **Tracked in git:** No. The `.sentinel/` directory is gitignored by default. This file must never be committed because it contains security-sensitive configuration (tokens, passphrases) and machine-specific values (ports, paths, hostnames).
 
@@ -6675,7 +6707,6 @@ The following is the complete configuration schema with every field documented, 
     "state_passphrase": ""
   },
   "lua": {
-    "pool_size": 10,
     "registry_size": 256,
     "execution_timeout": 30
   },
@@ -6745,9 +6776,9 @@ The following is the complete configuration schema with every field documented, 
 |-------|------|---------|-------------|
 | `data_dir` | string | `".sentinel"` | Directory where Sentinel stores all runtime data: databases, caches, PID files, certificates, and logs. Relative to the project root. You rarely need to change this. |
 | `keyhole` | string | `"blocked"` | Default-kit escape hatch. Only matters when `sentinel.yaml` sets `default_kit`. `blocked` disables the normal `/kt/...` kit scheme on the root router (the default kit owns `GET /*` for pages). **`GET /hl/kt`** still lists kits. `header` leaves normal kit routes in place but requires `X-Sentinel-Keyhole` plus a valid Bearer token. Any other non-empty slash-free value is treated as a URL prefix, so `"_"` exposes the normal kit routes under `/_/kt/...`. See [Harness HTTP route reference](/harness-http-routes). |
-| `vault_passphrase` | string | `""` | Passphrase for encrypting the vault database. Can also be set through `SENTINEL_VAULT_PASSPHRASE` environment variable (recommended -- the env var is more secure than storing the passphrase in a file). When both are set, the environment variable takes precedence. |
+| `vault_passphrase` | string | `""` | Passphrase for encrypting the vault database. Can also be set through `SENTINEL_VAULT_PASSPHRASE` environment variable (recommended, because the environment variable is more secure than storing the passphrase in a file). When both are set, the environment variable takes precedence. |
 
-##### log -- Harness Log Output
+##### log (Harness Log Output)
 
 Controls the harness process's own log output (what you see in the terminal or log files).
 
@@ -6756,7 +6787,7 @@ Controls the harness process's own log output (what you see in the terminal or l
 | `log.level` | string | `"info"` | Minimum log level. One of: `debug`, `info`, `warn`, `error`. Debug level produces very verbose output including every HTTP request, Lua VM pool operation, and file watcher event. |
 | `log.format` | string | `"text"` | Log output format. One of: `text` (human-readable with timestamps), `json` (structured JSON objects, one per line). Use `json` in production for log aggregation systems like ELK, Datadog, or Loki. |
 
-##### api -- HTTP API Server
+##### api (HTTP API Server)
 
 Controls the main HTTP API server that the harness exposes.
 
@@ -6767,25 +6798,25 @@ Controls the main HTTP API server that the harness exposes.
 | `api.tokens` | string[] | `[]` | List of valid bearer tokens for API authentication. When `debug_mode` is `false`, at least one token is required. Use tokens with at least 64 cryptographically random characters. Multiple tokens allow different clients to use different credentials (and you can rotate one without disrupting others). |
 | `api.ip_whitelist` | string[] | `[]` | List of allowed IP addresses or CIDR ranges. When non-empty, only requests from listed IPs are accepted, even if they provide a valid token. Supports both individual IPs (`192.168.1.1`) and CIDR notation (`10.0.0.0/8`). When empty, all IPs are allowed (subject to token auth). |
 
-##### ip_filters -- Harness and wp-proxy CIDR rules
+##### ip_filters (Harness and wp-proxy CIDR rules)
 
 Top-level `ip_filters` in `.sentinel/config.json` apply to the **harness** listener and **wp-proxy**. They do not belong under `api`. The first matching rule wins. If no rule matches, the harness allows traffic. Saved YAML can retain `service: dashboard` for round trips. The dashboard uses its own listen whitelist (`WhitelistMiddleware`). Lua `sn.fs.*` uses a separate rooted workspace confinement plane (`internal/fsroot`).
 
 Do not confuse `ip_filters` with `api.ip_whitelist` (debug-mode catch-all on the harness API).
 
-##### tls -- Transport Layer Security
+##### tls (Transport Layer Security)
 
 Controls HTTPS/TLS encryption for the API server.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `tls.enabled` | bool | `false` | Enable TLS. When `true`, the harness starts an more HTTPS listener on `tls.port`. The HTTP listener on `api.port` continues to operate. |
+| `tls.enabled` | bool | `false` | Enable TLS. When `true`, the harness starts an HTTPS listener on `tls.port`. The HTTP listener on `api.port` continues to operate. |
 | `tls.port` | int | `8443` | TCP port for the HTTPS listener. Must not conflict with `api.port`. Valid range: 1-65535. |
 | `tls.cert_dir` | string | `""` | Directory where CA and server certificates are stored. If empty, defaults to `{data_dir}/certs/` (typically `.sentinel/certs/`). The harness auto-generates a self-signed CA and server certificate on first start if they do not exist. |
 | `tls.hosts` | string[] | `["localhost"]` | DNS hostnames to include in the server certificate's Subject Alternative Name (SAN) field. Add all hostnames that clients will use to connect (for example `harness-01.internal`, `myhost.example.com`). |
 | `tls.ips` | string[] | `["127.0.0.1"]` | IP addresses to include in the server certificate's SAN field. Add all IPs that clients will use to connect. Each value must be a valid IP address. |
 
-##### state -- State Database
+##### state (State Database)
 
 Controls the SQLite state database where execution history, trigger state, and operational data are stored.
 
@@ -6795,17 +6826,74 @@ Controls the SQLite state database where execution history, trigger state, and o
 | `state.encrypt_db` | bool | `false` | Enable SQLCipher encryption for the state database. When `true`, the state database is encrypted at rest using the passphrase from `SENTINEL_STATE_PASSPHRASE` (or `SENTINEL_VAULT_PASSPHRASE` as fallback). |
 | `state.state_passphrase` | string | `""` | Passphrase for state database encryption. **Important:** Set this only through the `SENTINEL_STATE_PASSPHRASE` environment variable. Do not store it in the configuration file. The configuration file field exists for internal loading purposes. |
 
-##### lua -- Lua VM Configuration
+##### lua (Lua Runtime Configuration)
 
-Controls the Lua virtual machine pool that executes flows.
+Controls single-use Lua VM execution parameters.
+Sentinel compiles flows and libraries once per immutable catalog generation (`flowcatalog`) and creates a fresh single-use `LState` for each invocation.
+There is no `lua.pool_size` VM pool.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `lua.pool_size` | int | `10` | Maximum number of Lua VM instances (LStates) in the pool. Each concurrent flow execution requires one VM instance. If all instances are in use, new execution requests queue until one becomes available. Increase this for projects with many concurrent flows. Minimum: 1. |
-| `lua.registry_size` | int | `256` | Initial registry size for new Lua VM instances. The registry is where Lua stores references to tables, functions, and userdata. Larger values use more memory per VM. They can improve performance for flows with many Lua objects. Minimum: 1. |
-| `lua.execution_timeout` | int | `30` | Default execution timeout in seconds. If a flow's `main()` function does not return within this time, the execution is terminated and the `failed(err)` callback is invoked. There is no `flows.overrides.timeout_ms` in `sentinel.yaml`. Minimum: 1. |
+| `lua.registry_size` | int | `256` | Initial registry size for each fresh Lua VM instance. Larger values use more memory per invocation and can reduce resizing for flows with many Lua objects. Minimum: 1. |
+| `lua.execution_timeout` | int | `30` | Default execution timeout in seconds. If a flow's `return function(ctx)` does not finish within this time, the harness cancels the invocation. There is no `flows.overrides.timeout_ms` in `sentinel.yaml`. Minimum: 1. |
 
-##### ws -- WebSocket Bus
+Baseline per-invocation Lua resource budgets (`flowrun.Limits`, shared across the root invocation and synchronous child calls):
+
+| Budget | Default | Scope |
+|--------|---------|-------|
+| `MaxHostCalls` | `256` | Total observed host capability operations across root and children |
+| `MaxChildCalls` | `64` | Total `sn.flow.call` invocations across root and children |
+| `MaxTransferBytes` | `16 MiB` (`16777216`) | Aggregate bytes in plus bytes out across observed host calls |
+| `Timeout` | `30s` | Root invocation deadline |
+| `MaxDepth` | `8` | Maximum nested child call depth |
+| `MaxOutputBytes` | `1 MiB` (`1048576`) | Maximum serialized return value size |
+| `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
+| `MaxConcurrency` | `4` | Maximum concurrent child operations |
+
+Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
+
+##### outbound (Server Outbound HTTP Allowlist and Credentials)
+
+Controls operator-owned outbound HTTP egress and credential injection for Lua `sn.http` and `sn.mail` calls.
+Unconfigured projects remain default-deny and public-only.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `outbound.origins` | string[] | `[]` | Exact allowlisted HTTPS origins (with optional canonical path prefixes) that Lua `sn.http` can call. |
+| `outbound.allow_private` | bool | `false` | Server-only flag. Allows outbound requests to private/RFC1918 destinations that are also allowlisted in `outbound.origins`. |
+| `outbound.allow_insecure_loopback` | bool | `false` | Development builds only (`-tags dev`). Allows `http://127.0.0.1` or `http://[::1]` targets listed in `outbound.origins`. Ignored in production builds. |
+| `outbound.credentials` | `map[string][]CredentialRule` | `{}` | Maps each secret name (referenced by `sn.secret.ref("<name>")`) to one or more credential rules. Each rule has `kind` (`"bearer"`, `"header"`, or `"basic"`), optional `header` (required for `kind: "header"`), optional `username` (required for `kind: "basic"`), and `origins` (exact allowed origins or `smtp://host:port`). |
+
+On NDX Sentinel Server, secret values resolve from `.sentinel/secrets.json` first (a private `0600` JSON map of secret name to string) and fall back to the encrypted Vault (`VaultManager`) when a key is not present in `.sentinel/secrets.json`.
+
+**Example Server `.sentinel/config.json` outbound block:**
+
+```json
+{
+  "outbound": {
+    "origins": ["https://api.example.com"],
+    "allow_private": false,
+    "allow_insecure_loopback": false,
+    "credentials": {
+      "crm_token": [
+        {
+          "kind": "bearer",
+          "origins": ["https://api.example.com"]
+        }
+      ],
+      "crm_api_key": [
+        {
+          "kind": "header",
+          "header": "X-Api-Key",
+          "origins": ["https://api.example.com/v1"]
+        }
+      ]
+    }
+  }
+}
+```
+
+##### ws (WebSocket Bus)
 
 Controls the WebSocket subsystem used for real-time communication between the harness, dashboard, and connected clients.
 
@@ -6824,21 +6912,21 @@ Controls the WebSocket subsystem used for real-time communication between the ha
 
 Cross-origin browser upgrades to `/ws` are allowed only for same-origin requests, loopback origins, or origins explicitly listed in the API CORS configuration. When `ws.enabled` is `false`, upgrade requests are rejected but admin management endpoints remain available so operators can enable the subsystem from the dashboard.
 
-##### logging -- Detailed Logging Configuration
+##### logging (Detailed Logging Configuration)
 
-Controls fine-grained logging for connectors, triggers, and log rotation.
+Controls fine-grained logging for outbound HTTP calls, triggers, and log rotation.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `logging.connectors.enabled` | bool | `true` | Enable logging of connector (external API) calls. When enabled, every `sn.cn.*` call in Lua flows is logged with timing, status, and (depending on level) request/response details. |
-| `logging.connectors.level` | string | `"smart"` | Connector logging verbosity. Options: `smart` (log errors and slow calls above threshold), `verbose` (log every call with full details), `off` (no connector logging). |
-| `logging.connectors.slow_threshold_ms` | int | `1000` | In `smart` mode, connector calls that take longer than this many milliseconds are logged as slow calls. Useful for identifying performance bottlenecks in external API integrations. |
+| `logging.connectors.enabled` | bool | `true` | Enable logging of outbound external HTTP calls (`sn.http`). When enabled, calls are logged with timing, status, and (depending on level) request/response details. |
+| `logging.connectors.level` | string | `"smart"` | Outbound HTTP logging verbosity. Options: `smart` (log errors and slow calls above threshold), `verbose` (log every call with full details), `off` (no outbound HTTP logging). |
+| `logging.connectors.slow_threshold_ms` | int | `1000` | In `smart` mode, outbound calls that take longer than this many milliseconds are logged as slow calls. Useful for identifying performance bottlenecks in external API integrations. |
 | `logging.triggers.enabled` | bool | `true` | Enable logging of trigger events (cron fires, webhook receipts, event emissions). |
 | `logging.rotation.max_db_size_mb` | int | `100` | Maximum size of the log database in megabytes before rotation occurs. When the database exceeds this size, older records are archived and the main database is compacted. |
 | `logging.rotation.max_log_age_days` | int | `30` | Maximum age of log records in days. Records older than this are archived during rotation. |
 | `logging.rotation.archive_path` | string | `".sentinel/archive/"` | Directory where archived log databases are stored during rotation. |
 
-##### marketplace -- Sentinel Kit Marketplace
+##### marketplace (Sentinel Kit Marketplace)
 
 Controls integration with the Sentinel Kit Marketplace (SKM) for installing, updating, and licensing kits.
 
@@ -6851,9 +6939,9 @@ Controls integration with the Sentinel Kit Marketplace (SKM) for installing, upd
 | `marketplace.telemetry_enabled` | bool | `true` | Allow sending anonymized system information (OS, architecture, Sentinel version) with occupy requests. No project data or secrets are ever included. |
 | `marketplace.next_check` | string | `""` | ISO 8601 timestamp for an optional check-in schedule. Occupy uses an in-memory heartbeat (~15s retry) and does not write this field. |
 
-##### smtp -- Native harness mailer
+##### smtp (Native harness mailer)
 
-Harness mailer for license and ops notices. This is not Lua `sn.cn.smtp`.
+Harness mailer for license and ops notices. This is separate from Lua `sn.mail`.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -6866,7 +6954,7 @@ Harness mailer for license and ops notices. This is not Lua `sn.cn.smtp`.
 | `smtp.to` | string[] | `[]` | Recipient list. |
 | `smtp.license_notices` | bool | `false` | Send license/occupy notices through this mailer. |
 
-##### mcp -- Harness MCP sidecar
+##### mcp (Harness MCP sidecar)
 
 Used when `sentinel harness start --mcp` is set. Empty `risk_classes` means the CLI default (`read,validate`) unless `--mcp-risk` overrides it.
 
@@ -6896,7 +6984,7 @@ Command-line flag  >  Environment variable  >  config.json  >  Built-in default
 
 Environment variables use the `SENTINEL_` prefix. **Only allowlisted variables** are loaded into harness config. Any other `SENTINEL_*` variable in the process environment is ignored (and listed in load diagnostics if unmarshal fails).
 
-**Never** set `SENTINEL_API` on the harness process — it breaks startup. Use `HARNESS_URL` or `SENTINEL_HOST` in operator `.env` for API clients only.
+**Never** set `SENTINEL_API` on the harness process, because it breaks startup. Use `HARNESS_URL` or `SENTINEL_HOST` in operator `.env` for API clients only.
 
 Allowlisted mappings:
 
@@ -7175,39 +7263,43 @@ To enable structured audit logging suitable for a SIEM or log aggregation system
 
 ---
 
-### Lua VM Configuration
+### Lua Runtime Configuration
 
-The Lua VM pool is one of the most important performance-related configuration. Understanding how it works helps you tune it correctly.
-
-**How the pool works:**
-
-Sentinel maintains a pool of initialized Lua VMs (LStates). For each execution, the harness takes a VM from the pool and loads the flow. After execution, it returns the VM to the pool. This avoids creating and destroying a VM for each run.
+Sentinel compiles flows and libraries once per immutable catalog generation (`flowcatalog`) into shared `*lua.FunctionProto` values.
+Each flow execution runs in a fresh, single-use `LState` with zero VM pooling (`lua.pool_size` is retired).
 
 **Tuning guidelines:**
 
 | Setting | Small project (< 5 kits) | Medium project (5-20 kits) | Large project (20+ kits) |
 |---------|--------------------------|----------------------------|--------------------------|
-| `pool_size` | 5 | 10 (default) | 20-50 |
 | `registry_size` | 128 | 256 (default) | 512 |
 | `execution_timeout` | 30 (default) | 30 (default) | 60 |
 
-- **pool_size**: Set the pool size for the expected number of concurrent flow executions. For 3 simultaneous cron triggers and occasional manual runs, a pool of 5-10 is sufficient. For bursts of webhook traffic, increase the pool size.
-
-- **registry_size**: Increase this if your flows create many Lua tables, closures, or userdata objects. The default of 256 is sufficient for most flows. Memory impact: approximately 2 KB per registry slot per VM instance.
-
+- **registry_size**: Increase this if your flows create many Lua tables, closures, or userdata objects. The default of 256 is sufficient for most flows.
 - **execution_timeout**: This value limits how long a flow can run. Slow external APIs can need longer timeouts. Set a default that supports those calls. Use shorter timeouts for quick operations.
 
-**Example -- high-concurrency configuration:**
+**Example configuration for long-running external calls:**
 
 ```json
 {
   "lua": {
-    "pool_size": 25,
     "registry_size": 512,
     "execution_timeout": 60
   }
 }
 ```
+
+#### Flow Cron Sidecar Policies (`fl/<name>.yaml`)
+
+Optional fields on cron triggers in `fl/<name>.yaml` control overlap, misfire handling, and start jitter:
+
+| Field | Values / Type | Default | Behavior |
+|-------|---------------|---------|----------|
+| `timezone` | IANA timezone string | `"UTC"` | Schedule timezone |
+| `overlap` | `skip` or `allow` | `"skip"` | Skip a scheduled occurrence if a previous execution of the trigger is still running |
+| `misfire` | `coalesce` or `drop` | `"coalesce"` | Coalesce missed slots into the latest occurrence, or drop occurrences older than `max_lateness_seconds` |
+| `max_lateness_seconds` | non-negative int | `0` (unlimited) | Maximum allowed lateness when `misfire` is `drop` |
+| `jitter_seconds` | non-negative int | `0` | Upper bound for deterministic start jitter in seconds |
 
 ---
 
@@ -7226,9 +7318,9 @@ These are harness logs. The terminal shows them for foreground operation. The sy
 | `info` | Warnings plus normal operational events (harness started, kit loaded, flow executed). **Recommended for production.** |
 | `debug` | Everything, including internal details of every HTTP request, Lua pool checkout/return, file watcher events, and configuration loading steps. **Very verbose.** Use only for troubleshooting. |
 
-#### Connector Logging (logging.connectors.*)
+#### Outbound HTTP Logging (logging.connectors.*)
 
-Logs every external API call made by Lua flows through the `sn.cn.*` connector interface.
+Logs external HTTP API calls made by Lua flows through `sn.http`.
 
 - **`smart` mode** (default): Logs only errors and calls that exceed `slow_threshold_ms`. This gives you visibility into problems without flooding the logs during normal operation.
 - **`verbose` mode**: Logs every connector call with full timing, URL, status code, and response size. Useful during development to understand exactly what external calls your flows are making.
@@ -7305,7 +7397,6 @@ The WebSocket subsystem is disabled by default. Administrators can enable it in 
 
 | Setting | Development | Small Production | Large Production |
 |---------|-------------|-----------------|------------------|
-| `lua.pool_size` | 5 | 10 | 25-50 |
 | `lua.execution_timeout` | 30 | 30 | 60-120 |
 | `state.busy_timeout` | 5000 | 5000 | 10000-15000 |
 | `ws.max_connections` | 10 | 50 | 200-500 |
@@ -7327,7 +7418,7 @@ The state database uses SQLite with WAL (Write-Ahead Logging) mode for good conc
 
 #### Memory Usage
 
-Each Lua VM instance uses approximately 1-5 MB of memory depending on `registry_size` and the complexity of loaded modules. With the default pool size of 10, the Lua subsystem uses approximately 10-50 MB of RAM. Adjust `pool_size` based on available memory.
+Sentinel compiles flow and library prototypes once per catalog generation (`flowcatalog`) and allocates a fresh single-use `LState` per active invocation. Memory scales with active concurrent executions and `lua.registry_size`, and is reclaimed when each invocation ends.
 
 ---
 
@@ -7359,7 +7450,6 @@ The audit command checks the project structure and configuration for common issu
 | `api.tokens cannot be empty in production mode` | Debug mode is off but no tokens configured. | Add tokens or enable debug mode. |
 | `debug mode is disabled in production builds` | Release build with debug_mode: true. | Set debug_mode to false and configure tokens. |
 | `tls.port conflicts with api.port` | Both set to the same port number. | Use different port numbers. |
-| `invalid lua.pool_size 0: must be at least 1` | Pool size set to zero or negative. | Set to at least 1. |
 
 ---
 
@@ -7391,7 +7481,7 @@ cp .sentinel/vault.db /secure-backups/vault-$(date +%Y%m%d).db
 ./sentinel harness start -p /path/to/project --daemon
 ```
 
-**Kit database backup (online -- harness can be running):**
+**Kit database backup (online, harness can remain running):**
 
 ```bash
 ./sentinel db backup --kit acme.billing --output /backups/acme.billing-$(date +%Y%m%d).db
@@ -7447,7 +7537,7 @@ cp /secure-backups/vault-20260306.db .sentinel/vault.db
 - [ ] **Enable TLS**: Set `tls.enabled` to `true`. Configure `tls.hosts` and `tls.ips` with all valid names and addresses.
 - [ ] **Set IP whitelists**: If behind a load balancer, restrict to the load balancer's IPs.
 - [ ] **Disable debug logging**: Set `log.level` to `info` or `warn`. Set `log.format` to `json` for log aggregation.
-- [ ] **Tune Lua VM**: Set `lua.pool_size` based on expected concurrency. Review `lua.execution_timeout`.
+- [ ] **Review Lua limits**: Check `lua.execution_timeout` and baseline resource budgets (`MaxHostCalls`, `MaxChildCalls`, `MaxTransferBytes`).
 - [ ] **Configure log rotation**: Set appropriate `max_db_size_mb` and `max_log_age_days` for your retention policy.
 - [ ] **Test secrets**: Make sure that flows can access all required vault secrets.
 - [ ] **Test all flows**: Run each flow manually. Make sure that it produces the expected result.
@@ -7567,8 +7657,8 @@ Common causes:
 3. **Enable all three security layers in production**: Authentication (tokens), encryption at rest (vault + state passphrase), and encryption in transit (TLS).
 4. **Use strong credentials**: Minimum 64-character random tokens, minimum 32-character random passphrases.
 5. **Enable structured logging in production**: Set `log.format` to `json` for compatibility with log aggregation systems.
-6. **Tune the Lua pool for your workload**: Set `lua.pool_size` based on expected concurrent flow executions.
-7. **Use `smart` connector logging**: It captures errors and slow calls without the volume of `verbose` mode.
+6. **Configure outbound allowlists explicitly**: List allowed HTTPS origins and credential rules under `outbound` in `.sentinel/config.json`.
+7. **Use `smart` outbound HTTP logging**: It captures errors and slow calls without the volume of `verbose` mode.
 8. **Back up the vault regularly**: The vault contains secrets that cannot be recovered without a backup.
 9. **Rotate credentials quarterly**: Schedule rotation for tokens, passphrases, and certificates.
 10. **Test your recovery procedure**: Periodically make sure that you can restore from backups and that all passphrases are still available.
@@ -7582,26 +7672,35 @@ Companion enforces private `0700` permissions on `.sentinel/` and `0600` permiss
 
 #### Outbound HTTPS allowlisting and secrets
 
-Configure outbound CRM and API access in `.sentinel/config.json`:
+Configure outbound CRM and API access in `.sentinel/config.json` using the `map[string][]CredentialRule` schema:
 
 ```json
 {
   "outbound": {
     "origins": ["https://crm.example.com"],
+    "allow_insecure_loopback": false,
     "credentials": {
-      "crm_token": {
-        "secret": "CRM_API_KEY",
-        "origins": ["https://crm.example.com"],
-        "header": "Authorization",
-        "prefix": "Bearer "
-      }
+      "crm_token": [
+        {
+          "kind": "bearer",
+          "origins": ["https://crm.example.com"]
+        }
+      ],
+      "crm_api_key": [
+        {
+          "kind": "header",
+          "header": "X-Api-Key",
+          "origins": ["https://crm.example.com"]
+        }
+      ]
     }
   }
 }
 ```
 
-Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of names to strings.
-Flows reference credentials through opaque `sn.secret.ref` handles.
+Companion loads secret values from a private `0600` `.sentinel/secrets.json` map of secret names to strings (for example `{"crm_token": "..."}`).
+Each credential rule uses `kind` (`"bearer"`, `"header"`, or `"basic"`), optional `header` (for `"header"`), optional `username` (for `"basic"`), and `origins`.
+Flows reference credentials through opaque `sn.secret.ref("<name>")` handles.
 The secret listing endpoint returns secret names only.
 For local development builds only, `outbound.allow_insecure_loopback` permits loopback HTTP targets.
 Production builds deny insecure loopback requests.
@@ -7688,7 +7787,7 @@ Approval moves a proposal from `pending_review` to `approved` and dispatches not
 
 ## Kit Development Guide
 
-Complete guide to building kits -- the fundamental unit of organization in Sentinel -- with flows, connectors, modules, forms, pages, databases, CMS content, and templates.
+Complete guide to building kits (the fundamental unit of organization in Sentinel) with flows, libraries, forms, pages, databases, CMS content, and templates.
 
 ---
 
@@ -7698,7 +7797,7 @@ A **kit** is a self-contained, composable package that encapsulates a set of rel
 
 The kit philosophy is built on three principles:
 
-1. **Self-contained**: A kit carries everything it needs -- its flows, connectors, modules, forms, pages, templates, assets, database schema, and documentation. You can copy a kit directory from one project to another and it works (assuming its dependencies are met).
+1. **Self-contained**: A kit carries everything it needs: flows, libraries, forms, pages, templates, assets, database schema, and documentation. You can copy a kit directory from one project to another and it works (assuming its dependencies are met).
 
 2. **Composable**: Kits can depend on other kits, import from their databases, and emit events that other kits listen for. A complex automation system is built by composing multiple focused kits rather than building one monolithic codebase.
 
@@ -7797,15 +7896,14 @@ acme.billing/
 
 | Directory | Purpose | Content Types |
 |-----------|---------|---------------|
-| `fl/` | Flows | `.lua` files (auto-discovered, each becomes a runnable flow) |
-| `cn/` | Connectors | `.lua` files loaded from flows with `require("cn/...")` |
-| `md/` | Modules | `.lua` files loaded from flows with `require("md/...")` |
+| `fl/` | Flows | `.lua` files and optional `.yaml` sidecars (auto-discovered, each becomes a runnable flow) |
+| `lib/` | Kit-local libraries | `.lua` files loaded from flows with `require("<name>")` |
 | `ct/` | CMS content | `.md` files (parsed and exposed through `sn.cms.*` and `/fcms`) |
 | `pg/` | Pages | `.yaml` files (page definitions referencing templates) |
 | `fm/` | Forms | `.yaml` files (form definitions with fields and events) |
-| `tp/` | Templates | `.gohtml` files (Go HTML templates for rendering pages). **Not** trigger YAML — triggers live in Lua `triggers = {}` |
+| `tp/` | Templates | `.gohtml` files (Go HTML templates for rendering pages). **Not** trigger YAML, because triggers live in `fl/<name>.yaml` sidecars. |
 | `pb/` | Public assets | Any file type (served publicly through HTTP) |
-| `dd/` | Data definitions / migrations | **ccms:** ordered `.sql` migrations (`sentinel ccms migrate`). Legacy kit SQLite helpers can still use `.yaml` schemas — do not confuse with ccms SQL migrations. |
+| `dd/` | Data definitions / migrations | **ccms:** ordered `.sql` migrations (`sentinel ccms migrate`). Legacy kit SQLite helpers can still use `.yaml` schemas. Do not confuse them with ccms SQL migrations. |
 
 ---
 
@@ -7819,14 +7917,12 @@ The fastest way to create a kit is with the `kit new` command:
 ./sentinel sre kit new acme.billing --desc "Payment processing workflows" -p /path/to/project
 ```
 
-This creates the directory with a `kit.yaml` and the standard subdirectories (`fl/`, `cn/`, `md/`). It also creates a git commit unless you pass `--no-commit`.
+This creates the directory with a `kit.yaml` and the standard subdirectories (`fl/`, `lib/`). It also creates a git commit unless you pass `--no-commit`.
 
-For common workflows, use scaffold presets instead of starting from empty files:
+For common workflows, use a scaffold preset instead of starting from an empty file:
 
 ```bash
 sentinel sre flow new assistant --kit acme.billing --preset agent
-sentinel sre connector new stripe_lookup --kit acme.billing --preset tool
-sentinel sre module new knowledge --kit acme.billing --preset rag
 ```
 
 #### Manual Creation
@@ -8199,20 +8295,33 @@ end
 
 Manual flows need zero sidecar files. To declare triggers (`cron`, `webhook`, `event`), limits, input schemas, or required capabilities, place a `fl/<name>.yaml` sidecar beside `fl/<name>.lua`. NDX Sentinel executes zero Lua instructions during discovery, validation, trigger sync, and reload.
 
-**Cron trigger** -- Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`):
+**Cron trigger:** Execute on a 5-field schedule (`minute hour day-of-month month day-of-week`) with optional overlap, misfire, lateness, and jitter controls:
 
 ```yaml
 # acme.billing/fl/daily-summary.yaml
 name: daily-summary
 triggers:
   - cron: "0 1 * * *"
+    timezone: "UTC"
+    overlap: skip
+    misfire: coalesce
+    max_lateness_seconds: 300
+    jitter_seconds: 15
 limits:
   timeout: 15s
 requires:
   - db
 ```
 
-**Webhook trigger** -- Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
+Optional cron trigger fields:
+
+- `timezone`: IANA timezone string (default `"UTC"`).
+- `overlap`: `skip` (default, skips a scheduled occurrence when a previous run of this trigger is still active) or `allow`.
+- `misfire`: `coalesce` (default, merges missed slots and runs the latest slot once) or `drop` (drops slots older than `max_lateness_seconds`).
+- `max_lateness_seconds`: Non-negative integer bounding lateness when `misfire` is `drop` (`0` means unlimited).
+- `jitter_seconds`: Non-negative integer upper bound for start jitter in seconds (`0` disables jitter).
+
+**Webhook trigger:** Execute when an HTTP POST arrives at `/wh/<path>` or `/kt/{ns}/{name}/wh/<path>`:
 
 ```yaml
 # acme.billing/fl/stripe-events.yaml
@@ -8224,7 +8333,7 @@ requires:
   - event
 ```
 
-**Event trigger** -- Execute when an internal `kf.*` event or form submission fires:
+**Event trigger:** Execute when an internal `kf.*` event or form submission fires:
 
 ```yaml
 # acme.billing/fl/on-payment.yaml
@@ -8235,6 +8344,23 @@ triggers:
 requires:
   - db
 ```
+
+#### Baseline Lua Resource Budgets
+
+Every root flow invocation shares baseline execution budgets across itself and all synchronous child flow calls (`sn.flow.call`):
+
+| Budget | Default | Scope |
+|--------|---------|-------|
+| `MaxHostCalls` | `256` | Total observed host capability operations across root and children |
+| `MaxChildCalls` | `64` | Total `sn.flow.call` invocations across root and children |
+| `MaxTransferBytes` | `16 MiB` (`16777216`) | Aggregate `BytesIn + BytesOut` across observed host calls |
+| `Timeout` | `30s` | Root execution deadline (can be tightened in `fl/<name>.yaml` `limits.timeout`) |
+| `MaxDepth` | `8` | Maximum nested child call depth |
+| `MaxOutputBytes` | `1 MiB` (`1048576`) | Maximum serialized return payload size |
+| `MaxLogEntries` / `MaxLogBytes` | `256` / `64 KiB` | Bounded log output per invocation |
+| `MaxConcurrency` | `4` | Maximum concurrent child operations |
+
+Exceeding a resource budget stops the invocation with `RESOURCE.BUDGET_EXCEEDED`.
 
 ```lua
 -- acme.billing/fl/on-payment.lua
@@ -8565,7 +8691,7 @@ Templates use Go's `html/template` package. They receive data from the harness a
 
 Two special template functions are available for CMS rendering:
 
-**querySelector(result, "slug-path")** -- Extracts a section's HTML from a CMS ParseResult. Navigate nested sections using dot notation.
+**querySelector(result, "slug-path"):** Extracts a section's HTML from a CMS ParseResult. Navigate nested sections using dot notation.
 
 ```html
 {{- $post := .post -}}
@@ -8578,9 +8704,9 @@ Two special template functions are available for CMS rendering:
 {{- end -}}
 ```
 
-The function returns `template.HTML` (safe, no more escaping). It returns an empty string for nil results, missing paths, or empty paths -- it never panics.
+The function returns `template.HTML` (safe, no more escaping). It returns an empty string for nil results, missing paths, or empty paths, and it never panics.
 
-**safeHTML(str)** -- Marks a string as safe HTML, bypassing `html/template` auto-escaping. Use this only for HTML generated by the CMS parser (trusted content), never for user-supplied input.
+**safeHTML(str):** Marks a string as safe HTML, bypassing `html/template` auto-escaping. Use this only for HTML generated by the CMS parser (trusted content), never for user-supplied input.
 
 ```html
 <article>
@@ -8737,11 +8863,11 @@ The `pb/` directory contains publicly accessible files: CSS stylesheets, JavaScr
 <img src="/kt/acme/billing/pb/logo.png" alt="Logo">
 ```
 
-Assets are served with appropriate Content-Type headers based on file extension. They do not require authentication (they are public by design -- do not put sensitive content in `pb/`).
+Assets are served with appropriate Content-Type headers based on file extension. They do not require authentication because they are public by design. Do not put sensitive content in `pb/`.
 
 #### Kit catalog images (optional)
 
-Place branding files under `{namespace}.{name}/pb/` using **fixed basenames**. The harness picks the first existing extension per slot: **`.svg` → `.png` → `.jpg`**. No manifest or dashboard configuration entry is required — drop files on disk and reload the kit/SRE.
+Place branding files under `{namespace}.{name}/pb/` using **fixed basenames**. The harness picks the first existing extension per slot: **`.svg` -> `.png` -> `.jpg`**. No manifest or dashboard configuration entry is required. Drop files on disk and reload the kit or SRE.
 
 Authoritative dimensions and basenames live in the harness repo (`github.com/ndx-au/sentinel`, `system-specs/kits.yaml` → `branding.images`), not in this docs tree.
 
@@ -8767,7 +8893,7 @@ pb/kt.hero.jpg
 {public_url}/kt/{namespace}/{name}/pb/{th|ic|hr filename}
 ```
 
-**Project public URL** — set in `sentinel.yaml` (returned on `GET /hl/runtime` as `public_url`):
+**Project public URL:** Set in `sentinel.yaml` (returned on `GET /hl/runtime` as `public_url`):
 
 ```yaml
 public_url: https://harness.example.com
@@ -8775,7 +8901,7 @@ public_url: https://harness.example.com
 
 The dashboard **Instances** attach address remains the API endpoint the console can reach (often `localhost:8080`). `public_url` is for browser-facing kit images and **Launch** links (reverse proxies, TLS).
 
-**List response** — each kit can include:
+**List response:** Each kit can include:
 
 | Field | Meaning |
 |-------|---------|
@@ -8794,9 +8920,9 @@ For kits with a web UI (`pg/`), `kit.yaml` `branding.favicon` points at **`/pb/f
 
 ### fcms kits (file CMS)
 
-Any kit with Markdown files (`.md`) in its `ct/` directory participates in the **fcms** plane. The harness discovers and parses all `.md` files at startup, building a bbolt-backed content cache. No more configuration is needed -- just create the `ct/` directory and add Markdown files.
+Any kit with Markdown files (`.md`) in its `ct/` directory participates in the **fcms** plane. The harness discovers and parses all `.md` files at startup, building a bbolt-backed content cache. No extra configuration is needed. Create the `ct/` directory and add Markdown files.
 
-**Note:** fcms content lives in `ct/`. The `md/` directory is for Lua modules. The Lua API keeps `sn.cms.*` for compatibility.
+**Note:** fcms content lives in `ct/`. Reusable Lua libraries live in `lib/` and `shared/`. The Lua API keeps `sn.cms.*` for compatibility.
 
 For Postgres collections, use **ccms** (`forms/pub/`, `dd/`). The [Content planes](/content-planes) guide gives details.
 
@@ -8808,7 +8934,7 @@ Kits can include:
 |------|---------|
 | `dd/*.sql` | Ordered SQL migrations (apply with `sentinel ccms migrate`) |
 | `forms/pub/*.md` | Shippable collection forms (MD + frontmatter: `schema`, `table`, `fields[].column`) |
-| `forms/draft/*.md` | Draft forms — **never** exposed as live editors |
+| `forms/draft/*.md` | Draft forms (**never** exposed as live editors) |
 | `tp/*.gohtml` | Optional white-label form templates |
 | `fl/` | Not required for submit (zero-Lua default). After-save Lua plugins are out of MVP scope. |
 
@@ -8886,7 +9012,7 @@ cms_full_html: true
 |------|---------|-------------|
 | `cms_full_html` | `false` | When `true`, `sn.cms.get()` entries include `full_html`. Useful when templates need to render the whole document at once (using `{{ safeHTML .post.full_html }}`). **Important:** `full_html` is only populated on cold start (harness restart), not during hot-reload file watcher updates. |
 
-#### assets.yaml -- Asset URL Rewriting
+#### assets.yaml (Asset URL Rewriting)
 
 Place `assets.yaml` at the kit root (same level as `kit.yaml`) to configure asset URL rewriting. This maps local file paths referenced in Markdown content to CDN or cloud storage URLs.
 
@@ -8905,7 +9031,7 @@ assets:
 - Paths not in the `assets:` map pass through unchanged.
 - Leading `/` is trimmed from local paths before lookup (both `/images/hero.jpg` and `images/hero.jpg` match).
 - `bucket:` trailing slash is trimmed automatically.
-- If `assets.yaml` is missing, the kit works normally -- rewriting is silently skipped.
+- If `assets.yaml` is missing, the kit works normally and rewriting is skipped.
 
 #### Accessing CMS Content in Lua
 
@@ -8931,8 +9057,8 @@ end
 
 Content is also available through HTTP:
 
-- `GET /fcms` -- List all slugs across all CMS kits.
-- `GET /fcms/{ns}/{name}/{slug}` -- Get parsed content for a specific slug (agent_context is stripped).
+- `GET /fcms`: List all slugs across all CMS kits.
+- `GET /fcms/{ns}/{name}/{slug}`: Get parsed content for a specific slug (`agent_context` is stripped).
 - Writes: `POST` / `PUT` `/fcms/{ns}/{name}/...` (Lua `sn.cms` is get+list only).
 
 #### Complete CMS Template Example
@@ -9009,13 +9135,13 @@ end
 
 #### Hot-Reload
 
-Changes to `.md` files are watched while the harness is running. When a Markdown file is saved, the content cache updates incrementally without requiring a restart. Note that hot-reload updates use the fast path, which means `full_html` is not re-generated during hot-reload -- it is only populated on cold start (harness restart).
+Changes to `.md` files are watched while the harness is running. When a Markdown file is saved, the content cache updates incrementally without requiring a restart. Note that hot-reload updates use the fast path, so `full_html` is populated only on cold start (harness restart).
 
 ---
 
 ### Skill Twins
 
-Every code file in a kit can have a corresponding "skill twin" -- a `.md` file with the same name plus a `.md` suffix. For example, `process-payment.lua` has a skill twin at `process-payment.lua.md`.
+Every code file in a kit can have a corresponding "skill twin" (a `.md` file with the same name plus a `.md` suffix). For example, `process-payment.lua` has a skill twin at `process-payment.lua.md`.
 
 Skill twins are **not CMS content**. They are documentation files designed to provide persistent context for AI agents (like Claude) that work with the code. The harness auto-spawns empty skill twins for new files.
 
@@ -9035,8 +9161,8 @@ When an AI agent needs to understand, modify, or debug a flow, the skill twin pr
 | Code File | Skill Twin |
 |-----------|-----------|
 | `fl/process-payment.lua` | `fl/process-payment.lua.md` |
-| `cn/stripe.lua` | `cn/stripe.lua.md` |
-| `md/invoice.lua` | `md/invoice.lua.md` |
+| `lib/stripe.lua` | `lib/stripe.lua.md` |
+| `lib/invoice.lua` | `lib/invoice.lua.md` |
 | `fm/payment.yaml` | `fm/payment.yaml.md` |
 | `pg/dashboard.yaml` | `pg/dashboard.yaml.md` |
 | `tp/dashboard.gohtml` | `tp/dashboard.gohtml.md` |
@@ -9059,9 +9185,9 @@ webhook, or direct API call.
 
 ## Dependencies
 - Secret: stripe_api_key (Stripe live/test API key)
-- Connector: cn/stripe.lua
+- Library: lib/stripe.lua
 - Database: payments table, invoices table
-- Module: md/invoice.lua (for invoice status updates)
+- Library: lib/invoice.lua (for invoice status updates)
 
 ## Data Flow
 1. Receives invoice_id and amount from trigger
@@ -9224,7 +9350,7 @@ If your kit needs to expose functionality through multiple interfaces (CLI, REST
 2. **Document everything with skill twins**: Keep an up-to-date `.md` skill twin for each code file.
 3. **Version semantically**: Follow semver in `kit.yaml` and bump versions on every meaningful change.
 4. **Isolate databases**: Use kit-scoped databases. Import explicitly when cross-kit access is needed.
-5. **Handle errors gracefully**: Use `pcall()` for risky operations and always implement the `failed(err)` callback.
+5. **Handle errors gracefully**: Use `pcall()` for risky operations and inspect the structured error (`err.code`, `err.message`, `err.retryable`).
 6. **Log important events**: Use `sn.log.*` (`sn.log.info`, `sn.log.warn`, `sn.log.error`, `sn.log.debug`) at appropriate levels for debugging and operational visibility.
 7. **Test flows thoroughly**: Write `_test.lua` files for all critical business logic.
 8. **Validate user input**: Examine form data and webhook payloads before you process them.
@@ -13714,13 +13840,28 @@ A Server credential never unlocks Companion, and a Companion credential never un
 | --- | --- |
 | License authority | `https://license.ndx.au` (`marketplace.license_url`) |
 | Kit catalog | `https://kits.ndx.au` (`marketplace.url`) |
-| Heartbeat interval | ~60 seconds |
-| Lease TTL | ~180 seconds (protocol TTL, not a grace window) |
-| Instance identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 key pair |
+| Server heartbeat interval | ~60 seconds |
+| Server lease TTL | ~180 seconds (protocol TTL, not a grace window) |
+| Companion offline reservation TTL | 72 hours (signed offline lease) |
+| Server instance identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 key pair |
+| Companion instance identity | `{sre}/.sentinel/companion.seed` Ed25519 key pair |
+
+Stage 1 (`occupy`) on `ndxHQ` exposes six license endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/hl` | License service health check |
+| `GET` | `/v1/drm/pubkey` | Active Server DRM Ed25519 public key |
+| `GET` | `/v2/drm/keys` | Product-separated DRM public keys (Server and Companion) |
+| `POST` | `/v1/occupy` | Request or renew a Server slot lease or Companion reservation |
+| `POST` | `/v1/checkin` | Renew an active Server or Companion lease |
+| `POST` | `/v1/leases/surrender` | Explicitly surrender a Companion lease and free its slot |
 
 `POST /v1/occupy` grants or denies a Server slot lease.
 Companion uses domain-separated signed registration (`NDX-SENTINEL-COMPANION-REG-V2`) and lease (`NDX-SENTINEL-COMPANION-LEASE-V2`) envelopes.
-Offline instances free paid slots automatically when their lease expires.
+A Companion reservation stays valid offline for up to 72 hours while the local monotonic clock advances normally.
+Offline Server instances free paid slots automatically when their lease expires.
+Companion operators can free a paid slot immediately with `snlite -p <path> license surrender`.
 
 ### First-run commands
 
@@ -13734,11 +13875,30 @@ sentinel register
 sentinel harness start -p ./my-sre
 ```
 
-Install a Companion v2 credential and start `snlite`:
+Export the Companion device identity JSON (`{"instance_id","instance_pubkey","product":"companion"}`):
 
 ```bash
-snlite register <ndx_cmp_v2_credential> -p ./my-sre
-snlite harness start -p ./my-sre --socket ./my-sre/.sentinel/snlite.sock
+snlite -p ./my-sre register
+```
+
+Install a Companion v2 credential through standard input or a private `0600` file.
+Never pass a Companion credential on the command line.
+
+```bash
+# Install from standard input
+snlite -p ./my-sre register --license-stdin < ./companion.key
+
+# Or install from a private file (regular file, not a symlink, mode 0600 or 0400)
+chmod 0600 ./companion.key
+snlite -p ./my-sre register --license-file ./companion.key
+```
+
+Inspect the Companion lease state, surrender the slot when decommissioning, or start `snlite`:
+
+```bash
+snlite -p ./my-sre license status
+snlite -p ./my-sre license surrender
+snlite -p ./my-sre harness start --socket ./my-sre/.sentinel/snlite.sock
 ```
 
 ### Enforcement states
@@ -13752,6 +13912,8 @@ snlite harness start -p ./my-sre --socket ./my-sre/.sentinel/snlite.sock
 | Expired credential | Blocked (`REGISTRATION.EXPIRED`) |
 | Occupy denied or lease lapsed | Blocked (`LICENSE.NO_SLOT`) |
 
+Companion `license status` reports one of seven states: `unregistered`, `registered`, `reserved`, `offline_valid`, `expired`, `surrendered`, or `revoked`.
+Flow execution runs only in `reserved` and `offline_valid` states.
 Development builds (`sndev`, `snlitedev` built with `-tags dev`) bypass production registration gates for local development and testing.
 
 ### Cloudless operation
@@ -15587,7 +15749,7 @@ sentinel harness start -p /path/to/my-project --mcp --mcp-risk all
 # Custom listen port
 sentinel harness start -p /path/to/my-project --mcp --mcp-listen 9001 --mcp-risk all
 
-# Bind all interfaces (LAN/Tailscale — trusted networks only)
+# Bind all interfaces (LAN or Tailscale, trusted networks only)
 sentinel harness start -p /path/to/my-project --mcp --mcp-bind 0.0.0.0 --mcp-listen 8180 --mcp-risk all
 
 # Background daemon with MCP
@@ -15605,7 +15767,7 @@ sentinel harness start -p /path/to/my-project --mcp --mcp-risk all -d
 
 On startup the harness prints the MCP URL and enabled risk classes.
 
-If `--mcp-bind` is not loopback, a warning is printed — combine network controls with harness auth (see **Authentication** below).
+If `--mcp-bind` is not loopback, the harness prints a warning. Combine network controls with harness authentication (see **Authentication** below).
 
 #### Risk classes
 
@@ -15659,15 +15821,15 @@ Beyond risk classes, each `mcp.clients[]` entry can scope individual tools, reso
 1. Global `mcp.disabled`.
 2. Risk ceiling + client `risk_classes` intersection.
 3. Client `deny_tools` (wins over allow).
-4. Client `allow_tools` — when non-empty, only listed **canonical** tool names are registered (aliases follow when `mcp.aliases` / `--mcp-aliases` is on).
+4. Client `allow_tools`: when non-empty, only listed **canonical** tool names are registered (aliases follow when `mcp.aliases` or `--mcp-aliases` is on).
 5. Resources: `deny_resources` then optional `allow_resources` (prefix match on URI).
 6. Prompts: `deny_prompts` then optional `allow_prompts` (exact name).
 
-`allow_tools` never bypasses the risk ceiling — for example listing `harness_reload_sre` while the ceiling is `read,validate` still omits that admin tool.
+`allow_tools` never bypasses the risk ceiling. For example, listing `harness_reload_sre` when the ceiling is `read,validate` still omits that admin tool.
 
 Completions return empty when the parent prompt or resource is out of scope.
 
-Example — grant only inspection tools while keeping execute risk for a single runner:
+Example that grants only inspection tools while keeping execute risk for one runner:
 
 ```json
 {
@@ -15750,7 +15912,7 @@ upgrade requirements. No live database conversion is performed by the proxy.
 
 ### Connect Cursor
 
-Add to the project `.cursor/mcp.json` (or global Cursor MCP configuration). **Production harnesses require auth** — use bearer headers or the signing proxy.
+Add this entry to the project `.cursor/mcp.json` or global Cursor MCP configuration. **Production harnesses require authentication.** Use bearer headers or the signing proxy.
 
 ```json
 {
@@ -15775,7 +15937,7 @@ Replace `8180` with your `--mcp-listen` value. If the harness API uses a non-def
 sentinel harness start -p ./my-project --mcp --mcp-bind 0.0.0.0 --mcp-listen 8180 --mcp-risk all
 ```
 
-Then point Cursor at `http://<host-ip>:8180` with bearer headers or through `sentinel mcp proxy` on your dev machine. Restrict with firewall rules — authenticated MCP access is harness-equivalent control within the enabled risk classes.
+Then point Cursor at `http://<host-ip>:8180` with bearer headers or through `sentinel mcp proxy` on your dev machine. Restrict access with firewall rules. Authenticated MCP access grants harness-equivalent control within the enabled risk classes.
 
 ---
 
@@ -15820,21 +15982,21 @@ Canonical names only (see **Tool names** above). Each tool carries MCP annotatio
 | `triggers_list` | read | Cron, webhook, and event triggers |
 | `secrets_list` | read | Vault secret **names** only |
 | `source_read` | read | Symlink-safe read under SRE root |
-| `scaffold_create` | write | Create kit/flow/connector/module scaffolding |
+| `scaffold_create` | write | Create kit and flow scaffolding |
 | `validate` / `diagnose` | validate | Kit validation and aggregated diagnostics |
-| `connectors_list` / `modules_list` | read | `cn/` and `md/` inventory |
+| `libraries_list` | read | List Lua libraries across kits |
 | `event_emit` | execute | Emit an internal event |
 | `git_status` / `git_diff` | read | SRE git status and diff |
 
 #### `flow_run` wait (breaking)
 
-`flow_run` waits for a terminal execution by default (`wait: true`, `timeout_ms` default `60000`, cap `300000`). While waiting it emits MCP progress (`queued` → `running` → status / log snippet) and honors client cancellation. On timeout it returns the current status plus `execution_id` and `timed_out: true` — not a tool error. Pass `wait: false` to restore queue-and-return (`status: "queued"`). Prefer this over polling `execution_get` unless you opted out of wait.
+`flow_run` waits for a terminal execution by default (`wait: true`, `timeout_ms` default `60000`, cap `300000`). While waiting, it emits MCP progress (`queued` -> `running` -> status or log snippet) and honors client cancellation. On timeout, it returns the current status, `execution_id`, and `timed_out: true` instead of a tool error. Pass `wait: false` to restore queue-and-return (`status: "queued"`). Prefer this over polling `execution_get` unless you opted out of wait.
 
 After `scaffold_create`, call `kit_reload` or `harness_reload_sre` before running new flows (requires `admin`).
 
 #### Resources
 
-Prefer resources before `source_read`. Initialize includes short SRE instructions (project root, canonical names, risk profile, vault/occupy guidance) — not a dump of `AGENTS.md`. Completions cover kit names, flow ids, and prompt args (`add_flow.kit`, `debug_failed_flow.flow_id`).
+Prefer resources before `source_read`. Initialize includes short SRE instructions (project root, canonical names, risk profile, vault and occupy guidance) rather than a dump of `AGENTS.md`. Completions cover kit names, flow IDs, and prompt arguments (`add_flow.kit`, `debug_failed_flow.flow_id`).
 
 | URI | Content |
 |-----|---------|
@@ -15920,24 +16082,24 @@ Expect a JSON-RPC response with `serverInfo.name` = `sentinel-harness`.
 
 ### Security notes
 
-- **Default bind `127.0.0.1`** — only local processes can connect. Production mode still requires bearer or keypair auth.
-- **Default risk `read,validate`** — mutation tools are off until explicitly enabled.
-- **`--mcp-bind 0.0.0.0`** — exposes MCP to the network. Use bearer tokens, keypair + TLS/VPN, and firewall rules.
-- Authenticated MCP with `execute`/`write`/`admin` can **run flows**, **disable kits**, and **write scaffold files** — treat like root access to the SRE within those classes.
-- Secret **values** are never exposed. Logs and tool args are redacted for common token patterns.
-- **`license_status` / `sentinel://harness/license`** never return the license key.
+- **Default bind `127.0.0.1`:** Only local processes can connect. Production mode still requires bearer or keypair auth.
+- **Default risk `read,validate`:** Mutation tools stay off until explicitly enabled.
+- **`--mcp-bind 0.0.0.0`:** Exposes MCP to the network. Use bearer tokens, keypair + TLS/VPN, and firewall rules.
+- Authenticated MCP with `execute`, `write`, or `admin` can **run flows**, **disable kits**, and **write scaffold files**. Treat it like root access to the SRE within those classes.
+- Secret **values** are never exposed. Logs and tool arguments are redacted for common token patterns.
+- **`license_status` and `sentinel://harness/license`** never return the license key.
 - **`source_read`** resolves symlinks and rejects paths outside the SRE root.
 - Mutation tools (`scaffold_create`, kit lifecycle, SRE reload) share a per-SRE write lock.
-- **`sentinel mcp proxy` / `stdio`** bind or speak locally by default — do not expose them to the network.
+- **`sentinel mcp proxy` and `stdio`:** Both bind or speak locally by default. Do not expose them to the network.
 
 ---
 
 ### Related docs
 
-- [CLI Reference — harness start](/cli-reference#start) — all flags.
-- [Harness HTTP routes](/harness-http-routes) — REST API parity, including `GET /mcp`.
+- [CLI Reference: harness start](/cli-reference#start): All flags.
+- [Harness HTTP routes](/harness-http-routes): REST API parity, including `GET /mcp`.
 - Dashboard operator page: `/mcp` (BFF `/api/dashboard/mcp`).
-- `system-specs/mcp.yaml` — machine-readable MCP spec.
+- `system-specs/mcp.yaml`: Machine-readable MCP specification.
 
 # Harness Internals — Code Architecture
 
