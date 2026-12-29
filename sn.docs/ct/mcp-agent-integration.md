@@ -16,6 +16,35 @@ MCP runs **in-process** with the harness (streamable HTTP). Clients that only sp
 
 ---
 
+## NDX Sentinel Companion stdio MCP (`snlite mcp`)
+
+NDX Sentinel Companion provides a lean native stdio MCP server:
+
+```bash
+SNLITE_MCP_TOKEN="<client-bearer-token>" snlite -p /path/to/sre mcp
+```
+
+`snlite -p <root> mcp` connects to the running Companion Control v2 service over its private Unix socket or loopback endpoint.
+It does not acquire `snlite.lock` or `control.db.lock`.
+
+Select one client token source:
+
+- `--token-env <VAR>`: Read the bearer token from an environment variable (default `SNLITE_MCP_TOKEN`).
+- `--token-file <path>`: Read a standalone bearer file. State files (`operator.json`, `control.json`, `config.json`, `secrets.json`, `clients.json`, `control.db`) are rejected.
+- `--token-index <n>`: Use an explicit zero-based index from `api.tokens` in `.sentinel/config.json`.
+
+Companion exposes 16 closed-schema `sentinel_*` tools:
+
+- **Discovery and reads:** `sentinel_capabilities`, `sentinel_kits_list`, `sentinel_flows_list`, `sentinel_source_read`, `sentinel_secrets_list` (names only).
+- **Proposals:** `sentinel_proposal_create`, `sentinel_proposal_list`, `sentinel_proposal_get`, `sentinel_proposal_apply`, `sentinel_proposal_cancel`.
+- **Executions:** `sentinel_flow_run`, `sentinel_operation_get`, `sentinel_executions_list`, `sentinel_execution_logs`.
+- **Local checks:** `sentinel_sre_validate`, `sentinel_sre_test`.
+
+`snlite mcp` exposes zero approve, deny, raw-secret, shell, SQL, or Git-write tools.
+Human operators approve or deny C3 proposals through `snlite review`, `snlite approve`, `snlite deny`, or `snlite review --ui`.
+
+---
+
 ## Prerequisites
 
 1. A Sentinel SRE project initialized (`sentinel sre init` or an existing repo).
@@ -48,7 +77,7 @@ sentinel harness start -p /path/to/my-project --mcp --mcp-risk all
 # Custom listen port
 sentinel harness start -p /path/to/my-project --mcp --mcp-listen 9001 --mcp-risk all
 
-# Bind all interfaces (LAN/Tailscale — trusted networks only)
+# Bind all interfaces (LAN or Tailscale, trusted networks only)
 sentinel harness start -p /path/to/my-project --mcp --mcp-bind 0.0.0.0 --mcp-listen 8180 --mcp-risk all
 
 # Background daemon with MCP
@@ -66,7 +95,7 @@ sentinel harness start -p /path/to/my-project --mcp --mcp-risk all -d
 
 On startup the harness prints the MCP URL and enabled risk classes.
 
-If `--mcp-bind` is not loopback, a warning is printed — combine network controls with harness auth (see **Authentication** below).
+If `--mcp-bind` is not loopback, the harness prints a warning. Combine network controls with harness authentication (see **Authentication** below).
 
 ### Risk classes
 
@@ -120,15 +149,15 @@ Beyond risk classes, each `mcp.clients[]` entry can scope individual tools, reso
 1. Global `mcp.disabled`.
 2. Risk ceiling + client `risk_classes` intersection.
 3. Client `deny_tools` (wins over allow).
-4. Client `allow_tools` — when non-empty, only listed **canonical** tool names are registered (aliases follow when `mcp.aliases` / `--mcp-aliases` is on).
+4. Client `allow_tools`: when non-empty, only listed **canonical** tool names are registered (aliases follow when `mcp.aliases` or `--mcp-aliases` is on).
 5. Resources: `deny_resources` then optional `allow_resources` (prefix match on URI).
 6. Prompts: `deny_prompts` then optional `allow_prompts` (exact name).
 
-`allow_tools` never bypasses the risk ceiling — for example listing `harness_reload_sre` while the ceiling is `read,validate` still omits that admin tool.
+`allow_tools` never bypasses the risk ceiling. For example, listing `harness_reload_sre` when the ceiling is `read,validate` still omits that admin tool.
 
 Completions return empty when the parent prompt or resource is out of scope.
 
-Example — grant only inspection tools while keeping execute risk for a single runner:
+Example that grants only inspection tools while keeping execute risk for one runner:
 
 ```json
 {
@@ -211,7 +240,7 @@ upgrade requirements. No live database conversion is performed by the proxy.
 
 ## Connect Cursor
 
-Add to the project `.cursor/mcp.json` (or global Cursor MCP configuration). **Production harnesses require auth** — use bearer headers or the signing proxy.
+Add this entry to the project `.cursor/mcp.json` or global Cursor MCP configuration. **Production harnesses require authentication.** Use bearer headers or the signing proxy.
 
 ```json
 {
@@ -236,7 +265,7 @@ Replace `8180` with your `--mcp-listen` value. If the harness API uses a non-def
 sentinel harness start -p ./my-project --mcp --mcp-bind 0.0.0.0 --mcp-listen 8180 --mcp-risk all
 ```
 
-Then point Cursor at `http://<host-ip>:8180` with bearer headers or through `sentinel mcp proxy` on your dev machine. Restrict with firewall rules — authenticated MCP access is harness-equivalent control within the enabled risk classes.
+Then point Cursor at `http://<host-ip>:8180` with bearer headers or through `sentinel mcp proxy` on your dev machine. Restrict access with firewall rules. Authenticated MCP access grants harness-equivalent control within the enabled risk classes.
 
 ---
 
@@ -281,21 +310,21 @@ Canonical names only (see **Tool names** above). Each tool carries MCP annotatio
 | `triggers_list` | read | Cron, webhook, and event triggers |
 | `secrets_list` | read | Vault secret **names** only |
 | `source_read` | read | Symlink-safe read under SRE root |
-| `scaffold_create` | write | Create kit/flow/connector/module scaffolding |
+| `scaffold_create` | write | Create kit and flow scaffolding |
 | `validate` / `diagnose` | validate | Kit validation and aggregated diagnostics |
-| `connectors_list` / `modules_list` | read | `cn/` and `md/` inventory |
+| `libraries_list` | read | List Lua libraries across kits |
 | `event_emit` | execute | Emit an internal event |
 | `git_status` / `git_diff` | read | SRE git status and diff |
 
 ### `flow_run` wait (breaking)
 
-`flow_run` waits for a terminal execution by default (`wait: true`, `timeout_ms` default `60000`, cap `300000`). While waiting it emits MCP progress (`queued` → `running` → status / log snippet) and honors client cancellation. On timeout it returns the current status plus `execution_id` and `timed_out: true` — not a tool error. Pass `wait: false` to restore queue-and-return (`status: "queued"`). Prefer this over polling `execution_get` unless you opted out of wait.
+`flow_run` waits for a terminal execution by default (`wait: true`, `timeout_ms` default `60000`, cap `300000`). While waiting, it emits MCP progress (`queued` -> `running` -> status or log snippet) and honors client cancellation. On timeout, it returns the current status, `execution_id`, and `timed_out: true` instead of a tool error. Pass `wait: false` to restore queue-and-return (`status: "queued"`). Prefer this over polling `execution_get` unless you opted out of wait.
 
 After `scaffold_create`, call `kit_reload` or `harness_reload_sre` before running new flows (requires `admin`).
 
 ### Resources
 
-Prefer resources before `source_read`. Initialize includes short SRE instructions (project root, canonical names, risk profile, vault/occupy guidance) — not a dump of `AGENTS.md`. Completions cover kit names, flow ids, and prompt args (`add_flow.kit`, `debug_failed_flow.flow_id`).
+Prefer resources before `source_read`. Initialize includes short SRE instructions (project root, canonical names, risk profile, vault and occupy guidance) rather than a dump of `AGENTS.md`. Completions cover kit names, flow IDs, and prompt arguments (`add_flow.kit`, `debug_failed_flow.flow_id`).
 
 | URI | Content |
 |-----|---------|
@@ -381,21 +410,21 @@ Expect a JSON-RPC response with `serverInfo.name` = `sentinel-harness`.
 
 ## Security notes
 
-- **Default bind `127.0.0.1`** — only local processes can connect. Production mode still requires bearer or keypair auth.
-- **Default risk `read,validate`** — mutation tools are off until explicitly enabled.
-- **`--mcp-bind 0.0.0.0`** — exposes MCP to the network. Use bearer tokens, keypair + TLS/VPN, and firewall rules.
-- Authenticated MCP with `execute`/`write`/`admin` can **run flows**, **disable kits**, and **write scaffold files** — treat like root access to the SRE within those classes.
-- Secret **values** are never exposed. Logs and tool args are redacted for common token patterns.
-- **`license_status` / `sentinel://harness/license`** never return the license key.
+- **Default bind `127.0.0.1`:** Only local processes can connect. Production mode still requires bearer or keypair auth.
+- **Default risk `read,validate`:** Mutation tools stay off until explicitly enabled.
+- **`--mcp-bind 0.0.0.0`:** Exposes MCP to the network. Use bearer tokens, keypair + TLS/VPN, and firewall rules.
+- Authenticated MCP with `execute`, `write`, or `admin` can **run flows**, **disable kits**, and **write scaffold files**. Treat it like root access to the SRE within those classes.
+- Secret **values** are never exposed. Logs and tool arguments are redacted for common token patterns.
+- **`license_status` and `sentinel://harness/license`** never return the license key.
 - **`source_read`** resolves symlinks and rejects paths outside the SRE root.
 - Mutation tools (`scaffold_create`, kit lifecycle, SRE reload) share a per-SRE write lock.
-- **`sentinel mcp proxy` / `stdio`** bind or speak locally by default — do not expose them to the network.
+- **`sentinel mcp proxy` and `stdio`:** Both bind or speak locally by default. Do not expose them to the network.
 
 ---
 
 ## Related docs
 
-- [CLI Reference — harness start](/cli-reference#start) — all flags.
-- [Harness HTTP routes](/harness-http-routes) — REST API parity, including `GET /mcp`.
+- [CLI Reference: harness start](/cli-reference#start): All flags.
+- [Harness HTTP routes](/harness-http-routes): REST API parity, including `GET /mcp`.
 - Dashboard operator page: `/mcp` (BFF `/api/dashboard/mcp`).
-- `system-specs/mcp.yaml` — machine-readable MCP spec.
+- `system-specs/mcp.yaml`: Machine-readable MCP specification.

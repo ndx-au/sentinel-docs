@@ -45,13 +45,28 @@ A Server credential never unlocks Companion, and a Companion credential never un
 | --- | --- |
 | License authority | `https://license.ndx.au` (`marketplace.license_url`) |
 | Kit catalog | `https://kits.ndx.au` (`marketplace.url`) |
-| Heartbeat interval | ~60 seconds |
-| Lease TTL | ~180 seconds (protocol TTL, not a grace window) |
-| Instance identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 key pair |
+| Server heartbeat interval | ~60 seconds |
+| Server lease TTL | ~180 seconds (protocol TTL, not a grace window) |
+| Companion offline reservation TTL | 72 hours (signed offline lease) |
+| Server instance identity | `{sre}/.sentinel/marketplace-instance.json` Ed25519 key pair |
+| Companion instance identity | `{sre}/.sentinel/companion.seed` Ed25519 key pair |
+
+Stage 1 (`occupy`) on `ndxHQ` exposes six license endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/hl` | License service health check |
+| `GET` | `/v1/drm/pubkey` | Active Server DRM Ed25519 public key |
+| `GET` | `/v2/drm/keys` | Product-separated DRM public keys (Server and Companion) |
+| `POST` | `/v1/occupy` | Request or renew a Server slot lease or Companion reservation |
+| `POST` | `/v1/checkin` | Renew an active Server or Companion lease |
+| `POST` | `/v1/leases/surrender` | Explicitly surrender a Companion lease and free its slot |
 
 `POST /v1/occupy` grants or denies a Server slot lease.
 Companion uses domain-separated signed registration (`NDX-SENTINEL-COMPANION-REG-V2`) and lease (`NDX-SENTINEL-COMPANION-LEASE-V2`) envelopes.
-Offline instances free paid slots automatically when their lease expires.
+A Companion reservation stays valid offline for up to 72 hours while the local monotonic clock advances normally.
+Offline Server instances free paid slots automatically when their lease expires.
+Companion operators can free a paid slot immediately with `snlite -p <path> license surrender`.
 
 ## First-run commands
 
@@ -65,11 +80,30 @@ sentinel register
 sentinel harness start -p ./my-sre
 ```
 
-Install a Companion v2 credential and start `snlite`:
+Export the Companion device identity JSON (`{"instance_id","instance_pubkey","product":"companion"}`):
 
 ```bash
-snlite register <ndx_cmp_v2_credential> -p ./my-sre
-snlite harness start -p ./my-sre --socket ./my-sre/.sentinel/snlite.sock
+snlite -p ./my-sre register
+```
+
+Install a Companion v2 credential through standard input or a private `0600` file.
+Never pass a Companion credential on the command line.
+
+```bash
+# Install from standard input
+snlite -p ./my-sre register --license-stdin < ./companion.key
+
+# Or install from a private file (regular file, not a symlink, mode 0600 or 0400)
+chmod 0600 ./companion.key
+snlite -p ./my-sre register --license-file ./companion.key
+```
+
+Inspect the Companion lease state, surrender the slot when decommissioning, or start `snlite`:
+
+```bash
+snlite -p ./my-sre license status
+snlite -p ./my-sre license surrender
+snlite -p ./my-sre harness start --socket ./my-sre/.sentinel/snlite.sock
 ```
 
 ## Enforcement states
@@ -83,6 +117,8 @@ snlite harness start -p ./my-sre --socket ./my-sre/.sentinel/snlite.sock
 | Expired credential | Blocked (`REGISTRATION.EXPIRED`) |
 | Occupy denied or lease lapsed | Blocked (`LICENSE.NO_SLOT`) |
 
+Companion `license status` reports one of seven states: `unregistered`, `registered`, `reserved`, `offline_valid`, `expired`, `surrendered`, or `revoked`.
+Flow execution runs only in `reserved` and `offline_valid` states.
 Development builds (`sndev`, `snlitedev` built with `-tags dev`) bypass production registration gates for local development and testing.
 
 ## Cloudless operation

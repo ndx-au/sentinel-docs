@@ -22,7 +22,7 @@ Sentinel exposes one HTTP API for flows, triggers, logs, source files, secrets, 
 
 The API follows several important design principles that differ from conventional REST APIs:
 
-1. **JSON errors use HTTP 200.** Authenticated JSON handlers that call `writeError` return HTTP 200 with `{ok: false, err, code, msg, req_id}` in the body. Detect failure with `ok === false` or a present `err` field -- not HTTP status, and not "any `code` field". This is **not** always HTTP 200: preflight `OPTIONS` returns 204 when CORS middleware is wired; WebSocket upgrade when the subsystem is disabled returns 503; form HTML handlers return 4xx/5xx/302; CMS HTML render (`/fcms/render`, `/ct`) returns 4xx/5xx; git handlers return 4xx/5xx.
+1. **Structured JSON errors and honest operational HTTP status codes.** Standard JSON application errors from `writeError` return HTTP `200` with `{ok: false, err, code, msg, req_id}` in the body. Operational conflict, oversize, rate-limit, overload, and timeout errors preserve that same JSON error body while returning honest HTTP status codes: `409 Conflict` (`INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts), `413 Payload Too Large` (`PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE`), `429 Too Many Requests` with `Retry-After: 1` (`AUTH.RATE_LIMIT`, `RATE_LIMITED`), `503 Service Unavailable` with `Retry-After: 1` (`RESOURCE.BUSY`, `RESOURCE_BUSY`, saturation, disabled WebSocket), and `504 Gateway Timeout` (`DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT`). Detect failure from `ok === false`, a present `err` field, or a non-2xx HTTP status (do not treat any `code` field as failure). Preflight `OPTIONS` returns `204` when CORS middleware is wired. Unsupported Companion routes return `501`. Form HTML handlers, CMS HTML render (`/fcms/render`, `/ct`), and Git handlers also return standard `3xx`/`4xx`/`5xx` status codes.
 
 2. **Brevity Regime.** Paths and query parameters use short names to reduce tokens in agent prompts. Example prefixes include `/fl` for flows and `/ex` for executions. Other examples include `/tr` for triggers and `/lg` for logs. Query parameters include `?lv=` for level and `?h=` for history.
 
@@ -78,8 +78,6 @@ All available API routes at a glance. Routes marked with (public) bypass bearer 
 | `PUT` | `/src/*` | Update source file by SRE path |
 | `GET` | `/{folder}/*` | Get source by kit folder |
 | `PUT` | `/{folder}/*` | Update source by kit folder |
-| `GET` | `/cn` | List connectors |
-| `GET` | `/md` | List modules |
 | `GET` | `/cfg/project` | Get sentinel.yaml |
 | `PUT` | `/cfg/project` | Update sentinel.yaml |
 | `GET` | `/git/info` | Git repository info |
@@ -290,7 +288,7 @@ Successful responses return the JSON body directly. Some endpoints include an `o
 
 ### Error Responses
 
-JSON application errors from `writeError` are returned as HTTP 200 with:
+Standard JSON application errors from `writeError` return HTTP `200` with this body:
 
 ```json
 {
@@ -304,11 +302,21 @@ JSON application errors from `writeError` are returned as HTTP 200 with:
 
 - **`ok`**: Always `false` on these error bodies.
 - **`err`**: Structured error code such as `AUTH.REQUIRED`, `FLOW.NOT_FOUND`, or `CMS.UNAVAILABLE`. Prefer this field for programmatic handling.
-- **`code`**: Same value as `err` (legacy alias). Do **not** treat any `code` field as failure -- success payloads can include unrelated `code` keys.
+- **`code`**: Same value as `err` (legacy alias). Do **not** treat any `code` field as failure, because success payloads can include unrelated `code` keys.
 - **`msg`**: A human-readable description of what went wrong. Suitable for logging or displaying to users.
 - **`req_id`**: A UUID v4 generated for every request. This is also returned in the `X-Request-ID` response header. Use it when reporting issues or correlating logs.
 
-**How to detect errors:** `ok === false` or a present `err` field. HTTP status is not a reliable failure signal for JSON API calls. Some surfaces (forms HTML, CMS HTML render, git, disabled WebSocket, CORS preflight) use real 4xx/5xx/204/302 status codes.
+Operational conflict, oversize, rate-limit, overload, and timeout errors preserve the same structured JSON body while returning honest HTTP status codes:
+
+| HTTP Status | Headers | Error Codes | Condition |
+|-------------|---------|-------------|-----------|
+| `409 Conflict` | (none) | `INTENT_CONFLICT`, `SOURCE.CONFLICT`, ETag/Git conflicts | Operation intent conflict or stale source ETag |
+| `413 Payload Too Large` | (none) | `PAYLOAD_TOO_LARGE`, `REQUEST.BODY_TOO_LARGE` | Request body exceeds configured limit |
+| `429 Too Many Requests` | `Retry-After: 1` | `AUTH.RATE_LIMIT`, `RATE_LIMITED` | Caller exceeded rate limit |
+| `503 Service Unavailable` | `Retry-After: 1` | `RESOURCE.BUSY`, `RESOURCE_BUSY` | Queue saturation, concurrency limit, or disabled WebSocket |
+| `504 Gateway Timeout` | (none) | `DEADLINE_EXCEEDED`, `SYSTEM.TIMEOUT` | Execution or upstream request timed out |
+
+**How to detect errors:** Check `ok === false`, a present `err` field, and non-2xx HTTP status codes. Honor `Retry-After` headers on `429` and `503` responses. Other surfaces (forms HTML, CMS HTML render, Git, unsupported Companion routes `501`, CORS preflight `204`) also use standard HTTP status codes.
 
 ---
 
@@ -376,9 +384,9 @@ curl -H "Authorization: Bearer $TOKEN" \
   "http://localhost:8080/lg?follow=true"
 ```
 
-### Polling Interval
+### Event Delivery
 
-The server polls for new log entries every 500 milliseconds. An SSE event can arrive up to a half-second after the server writes the log.
+`GET /lg/live` uses non-blocking in-memory push fanout (`LiveLogSubscriber`) with a bounded per-subscriber buffer (128 events) and 15-second SSE heartbeats, with zero 500 ms SQLite polling. If a subscriber falls behind, excess events drop on that subscriber channel without blocking log producers or other subscribers. Legacy per-execution endpoints (`/ex/{id}/lg`, `/lg`) poll SQLite every 500 ms when push streaming is not active.
 
 ### JavaScript Example
 
@@ -537,7 +545,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/hl/kt
 | `page_count` | integer | Number of registered pages |
 | `form_count` | integer | Number of registered forms |
 | `on` | boolean | Operational enable state (`kit_runtime`. Default `true`) |
-| `ic` | string | Resolved catalog icon filename under `pb/` (`kt.ic.svg`, `.png`, or `.jpg` — first match wins) |
+| `ic` | string | Resolved catalog icon filename under `pb/` (`kt.ic.svg`, `.png`, or `.jpg`, first match wins) |
 | `th` | string | Resolved card thumbnail filename (`kt.th.*`) |
 | `hr` | string | Resolved hero banner filename (`kt.hero.*`) |
 | `has_icon` | boolean | `true` when `ic` is set (legacy) |
@@ -679,7 +687,7 @@ Re-enables the kit in `kit_runtime` and runs a full per-kit reload (registers fl
 
 ## Flows
 
-Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua script that lives in a kit's `fl/` directory. Flows are auto-discovered -- you never list them in `kit.yaml`.
+Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua script that lives in a kit's `fl/` directory. Flows are auto-discovered. You never list them in `kit.yaml`.
 
 ### List Flows
 
@@ -687,7 +695,7 @@ Flows are the fundamental unit of execution in Sentinel. Each flow is a Lua scri
 GET /fl
 ```
 
-Returns all discovered flows across all kits, along with their metadata, parameters, associated triggers, and run statistics. This is the primary endpoint for discovering what a Sentinel instance can do.
+Returns all discovered flows across all kits, along with their metadata, parameters, associated triggers, and run statistics. `GET /fl` computes `stats` (`last_run` and `run_count`) for all flows in one aggregate SQLite query (`GetAllFlowStats`) rather than per-flow queries. This is the primary endpoint for discovering what a Sentinel instance can do.
 
 **When to use:** Listing available automations, building a flow picker UI, discovering flow parameters for an AI agent.
 
@@ -744,8 +752,8 @@ Returns details for a single flow. Canonical HTTP path is `/fl/{ns}.{name}/{flow
 **When to use:** Inspecting a specific flow before executing it, checking its parameters or trigger configuration.
 
 **Path parameters:**
-- `{ns}.{name}` -- Kit directory (`sn.core-agent`).
-- `{flow}` -- Flow basename without `.lua` (`assistant`).
+- `{ns}.{name}`: Kit directory (`sn.core-agent`).
+- `{flow}`: Flow basename without `.lua` (`assistant`).
 
 Internal flow ID remains `{ns}-{name}:{flow}` (for example `sn-core-agent:assistant`). Slash alias `{ns}.{name}/{flow}` is also accepted by the flow manager.
 
@@ -765,12 +773,12 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/fl/sn.core-agent/as
 POST /fl/{ns}.{name}/{flow}/run
 ```
 
-Triggers an execution of the specified flow. The request body is passed to the flow as parameters, accessible inside the Lua `main()` function through the function's parameters or the trigger context. Flow execution is **asynchronous** -- this endpoint returns immediately with an execution ID. Use `/ex/{id}` to poll for completion, or `/ex/{id}/lg` to stream logs in real-time.
+Triggers an execution of the specified flow. The request body is passed to the flow's `return function(ctx)` as `ctx.input`. Flow execution is **asynchronous**. This endpoint returns immediately with an execution ID. Use `/ex/{id}` to poll for completion, or `/ex/{id}/lg` to stream logs in real-time.
 
 **When to use:** Running a flow on-demand from the CLI, Dashboard, or an external system. This is the "manual trigger" mechanism.
 
 **Path parameters:**
-- `{ns}.{name}/{flow}` -- Canonical kit/flow path (for example `sn.core-agent/assistant`). Colon IDs are a legacy fallback.
+- `{ns}.{name}/{flow}`: Canonical kit/flow path (for example `sn.core-agent/assistant`). Colon IDs are a legacy fallback.
 
 **Request body:** Any valid JSON object. All key-value pairs become available as flow parameters.
 
@@ -880,7 +888,7 @@ Returns detailed information about a specific execution, including its parameter
 **When to use:** Checking if a specific execution completed, retrieving its result, diagnosing why it failed.
 
 **Path parameters:**
-- `{id}` -- Execution ID (for example `exec_abc123`).
+- `{id}`: Execution ID (for example `exec_abc123`).
 
 **curl example:**
 ```bash
@@ -913,7 +921,7 @@ Streams log entries for a specific execution using Server-Sent Events. If the ex
 **When to use:** Watching a flow's progress in real-time, debugging a running flow, capturing log output for a completed execution.
 
 **Path parameters:**
-- `{id}` -- Execution ID.
+- `{id}`: Execution ID.
 
 **Query parameters:**
 
@@ -991,7 +999,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 GET /lg/live
 ```
 
-Streams flow, connector, and trigger logs in a unified SSE format. This provides a categorized view that the Dashboard uses for its tabbed log viewer.
+Streams flow, HTTP outbound, and trigger logs in a unified SSE format through non-blocking in-memory push fanout (drop-on-slow-consumer, 128-event bounded subscriber channel, 15-second heartbeats, zero 500 ms SQLite polling). This provides a categorized view that the Dashboard uses for its tabbed log viewer.
 
 **When to use:** Dashboard integration, categorized log viewing.
 
@@ -1210,7 +1218,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ## Webhooks
 
-Webhook endpoints are how external services (such as Stripe, GitHub, Slack, and Telegram) send data into Sentinel. Webhook routes are **auth-exempt** -- they bypass the gateway's bearer token authentication entirely. Instead, each webhook trigger defines its own authentication (`hmac`, `bearer`, `header`, CIDR allow-lists, or rate limits).
+Webhook endpoints are how external services (such as Stripe, GitHub, Slack, and Telegram) send data into Sentinel. Webhook routes are **auth-exempt**. They bypass the gateway's bearer token authentication entirely. Instead, each webhook trigger defines its own authentication (`hmac`, `bearer`, `header`, CIDR allow-lists, or rate limits).
 
 ### Global Webhook
 
@@ -1246,8 +1254,8 @@ ANY /kt/{ns}/{name}/wh/*
 Kit-scoped webhook endpoint. Functions identically to the global webhook but is namespaced under a specific kit. This allows multiple kits to define webhooks with the same path without conflicts.
 
 **Path parameters:**
-- `{ns}` -- Kit namespace (for example `sn`).
-- `{name}` -- Kit name (for example `core`).
+- `{ns}`: Kit namespace (for example `sn`).
+- `{name}`: Kit name (for example `core`).
 
 **curl example:**
 ```bash
@@ -1273,7 +1281,7 @@ Renders the form as a complete HTML page. The form definition (fields, labels, v
 **When to use:** Displaying a form to end users in a browser.
 
 **Path parameters:**
-- `{stub}` -- The form's URL stub (defined in the form YAML).
+- `{stub}`: The form's URL stub (defined in the form YAML).
 
 **curl example:**
 ```bash
@@ -1300,7 +1308,7 @@ curl -X POST http://localhost:8080/fm/contact \
   -d "email=user@example.com&message=Hello&name=Alice"
 ```
 
-**Response:** Depends on the form's `on_submit` template -- either an HTML response page or an HTTP redirect.
+**Response:** Depends on the form's `on_submit` template. It returns either an HTML response page or an HTTP redirect.
 
 ### Get Form Statistics
 
@@ -1549,7 +1557,7 @@ Secrets are encrypted key-value pairs stored in the Sentinel vault (AES-256-GCM 
 GET /sc
 ```
 
-Returns metadata for all secrets. **Secret values are never returned by this endpoint** -- only names, creation dates, and update dates.
+Returns metadata for all secrets. **Secret values are never returned by this endpoint.** It returns only names, creation dates, and update dates.
 
 **When to use:** Viewing which secrets are configured, auditing secret management.
 
@@ -1706,33 +1714,6 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 ### List Connectors / Modules
-
-```
-GET /cn
-GET /md
-```
-
-Returns all discovered connectors or modules across all kits.
-
-**When to use:** Discovering available connectors (for `sn.cn.*` calls), listing modules (for `sn.md.*` calls).
-
-**curl example:**
-```bash
-curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/cn
-```
-
-**Response:**
-```json
-{
-  "items": [
-    {
-      "id": "sn.tools-http.http-json",
-      "name": "slack",
-      "type": "connector"
-    }
-  ]
-}
-```
 
 ---
 
@@ -1962,7 +1943,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ## Certificates
 
-Certificate endpoints allow clients to download the Sentinel CA certificate for TLS certificate pinning. These endpoints are **unauthenticated** by design -- a client needs to retrieve the CA certificate before it can establish a trusted TLS connection.
+Certificate endpoints allow clients to download the Sentinel CA certificate for TLS certificate pinning. These endpoints are **unauthenticated** by design. A client needs to retrieve the CA certificate before it can establish a trusted TLS connection.
 
 ### Download CA Certificate
 
@@ -2041,7 +2022,7 @@ The CMS (Content Management System) provides structured access to Markdown conte
 
 CMS endpoints are available only when at least one kit in the SRE has a `ct/` subdirectory. If no kit has content, all CMS endpoints return `CMS.UNAVAILABLE`.
 
-Canonical plane prefix is **`/fcms`**. Kit path in the URL is `{ns}/{name}` (not a dotted kit name). Legacy aliases: `/cm` (JSON) and `/ct` (HTML render). Example: `GET /fcms/acme/blog/hello-world` -- not `/cm/acme.blog/hello-world`.
+Canonical plane prefix is **`/fcms`**. Kit path in the URL is `{ns}/{name}` (not a dotted kit name). Legacy aliases: `/cm` (JSON) and `/ct` (HTML render). Example: `GET /fcms/acme/blog/hello-world` (not `/cm/acme.blog/hello-world`).
 
 ### List CMS Content Slugs
 
@@ -2086,9 +2067,9 @@ Returns the fully parsed content for a specific slug. The response includes fron
 **When to use:** Rendering a blog post, displaying documentation, serving structured content to a frontend.
 
 **Path parameters:**
-- `{ns}` -- Kit namespace (for example `acme`).
-- `{name}` -- Kit name (for example `blog`). On-disk kit directory remains `{ns}.{name}`.
-- `{contentSlug}` -- Content slug, which can contain path segments (for example `hello-world` or `tutorials/getting-started`).
+- `{ns}`: Kit namespace (for example `acme`).
+- `{name}`: Kit name (for example `blog`). On-disk kit directory remains `{ns}.{name}`.
+- `{contentSlug}`: Content slug, which can contain path segments (for example `hello-world` or `tutorials/getting-started`).
 
 **curl example:**
 ```bash
@@ -2391,7 +2372,7 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/pg
 POST /pg
 ```
 
-Adds a new PostgreSQL connection pool. Body is `{name, url}` -- not host/port/database/user/password fields. The submitted connection URL is encrypted into the vault, and `.sentinel/data/pg_connections.json` stores only the connection name plus a vault secret reference.
+Adds a new PostgreSQL connection pool. Body is `{name, url}` (not host/port/database/user/password fields). The submitted connection URL is encrypted into the vault, and `.sentinel/data/pg_connections.json` stores only the connection name plus a vault secret reference.
 
 **curl example:**
 ```bash
@@ -2699,7 +2680,7 @@ Upgrades to a channel-specific WebSocket. Unlike the multiplexed endpoint, messa
 **When to use:** Simple, single-purpose real-time connections where envelope overhead is unnecessary. For example, a status dashboard page that only needs to show health updates.
 
 **Path parameters:**
-- `{channel}` -- Channel name (for example `status`, `notifications`, `live-data`).
+- `{channel}`: Channel name (for example `status`, `notifications`, `live-data`).
 
 **JavaScript example:**
 ```javascript
@@ -2895,7 +2876,7 @@ In that case preflight `OPTIONS` returns `204 No Content`. With the default unwi
 
 ## Best Practices
 
-1. **Examine errors in the JSON body.** `ok === false` or a present `err` field indicates a JSON application error. Those bodies use HTTP 200. HTTP status still matters for forms HTML, CMS HTML render, git, disabled WebSocket (503), and CORS preflight (204).
+1. **Examine both JSON error fields and HTTP status codes.** Standard JSON application errors return HTTP `200` with `ok === false` and an `err` field. Operational errors preserve that JSON body while returning `409` (conflict), `413` (oversize), `429` + `Retry-After` (rate limit), `503` + `Retry-After` (busy or overload), and `504` (timeout). HTTP status also applies to forms HTML, CMS HTML render, Git, unsupported Companion routes (`501`), disabled WebSocket (`503`), and CORS preflight (`204`).
 
 2. **Use ETags for source editing.** When updating source files, always include the `etag` from the GET response. This prevents accidental overwrites from concurrent editors.
 
@@ -2921,16 +2902,61 @@ Both **NDX Sentinel Server** (`snprod`, `sndev`) and **NDX Sentinel Companion** 
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, and authenticated `principal`. |
-| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (`execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`, `approval.server_validation`). |
+| `GET` | `/v2/identity` | Returns `edition`, `product`, `version`, `build`, authenticated `principal`, and optional `harness`. |
+| `GET` | `/v2/capabilities` | Returns `api_version` (`"2"`) and boolean edition flags (see Capabilities below). |
 | `GET` | `/v2/health/live` | Liveness probe (`{"ok": true}`). |
-| `GET` | `/v2/health/ready` | Readiness probe verifying the durable ledger database is reachable (`{"ok": true}`). |
-| `GET` | `/v2/diagnostics` | Returns `ledger` availability and `mesh` runtime diagnostics (`null` when mesh is inactive). |
+| `GET` | `/v2/health/ready` | Readiness probe that reports whether the durable ledger database is reachable (`{"ok": true}`). |
+| `GET` | `/v2/diagnostics` | Returns `ledger` availability, `mesh` runtime diagnostics (`null` when mesh is inactive), and the `metrics` telemetry snapshot (`LoadSnapshot`). |
 | `POST` | `/v2/operations` | Records durable intent, enforces C3 approval policy, and dispatches a flow identified by `operation_id`. |
 | `GET` | `/v2/operations/{id}` | Reads durable operation metadata, execution state, and receipt by `operation_id`. |
-| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. |
+| `GET` | `/v2/executions` | Lists durable executions for the caller principal and edition. Supports `limit`, `cursor`, and `blobs` (`0` or `1`). |
 | `GET` | `/v2/executions/{id}` | Reads durable execution state and receipt by `execution_id`. |
 | `GET` | `/v2/executions/{id}/logs` | Returns structured execution logs (`level`, `msg`) for `execution_id`. |
+| `POST` | `/v2/proposals` | Submits a durable multi-file authoring or flow proposal for operator review. |
+| `GET` | `/v2/proposals` | Lists durable proposals for the caller principal and edition. Supports `limit`. |
+| `GET` | `/v2/proposals/{id}` | Reads proposal metadata, diff, declared effects, `intent_digest`, and status. |
+| `POST` | `/v2/proposals/{id}/apply` | Applies an approved proposal after revalidating principal, expiry, and file preconditions. |
+| `POST` | `/v2/proposals/{id}/cancel` | Cancels a pending proposal before apply. |
+
+### `/v2/capabilities` Flags
+
+`/v2/capabilities` returns flat dotted boolean flags that reflect the active runtime configuration:
+
+- `execution.history.durable`, `execution.idempotency`, `triggers.dynamic`, `transport.unix`, `outbound.http`, `outbound.secrets`, `mesh.ingress`.
+- `approval.server_validation`, `approval.legacy_evidence`, `approval.native_review`.
+- `proposal.durable`, `proposal.apply`, `authoring.source.create`, `authoring.source.write`, `authoring.kit.scaffold`, `authoring.kit.reload`, `authoring.revision_guard`.
+- `mcp.stdio`, `mcp.remote`.
+
+`approval.server_validation` alone does not imply `approval.native_review`.
+
+### `/v2/diagnostics` Metrics Snapshot (`metrics`)
+
+When load telemetry is wired on Server, `GET /v2/diagnostics` includes a `metrics` object (`LoadSnapshot`) with five top-level groups:
+
+| Field | Keys | Purpose |
+|-------|------|---------|
+| `metrics.execution` | `offered`, `admitted`, `started`, `completed`, `failed`, `rejected`, `active_roots`, `max_active_roots`, `queue_depth`, `queue_bytes` | Execution lifecycle counters, active root concurrency, and bounded queue depth |
+| `metrics.latency` | `queue_wait`, `flow_exec`, `sqlite_tx`, `http_outbound`, `license_admit` | Stage latency histograms (`count`, `sum_ms`, `max_ms`, `p50_ms`, `p95_ms`, `p99_ms`, `buckets`) |
+| `metrics.sqlite` | `tx_count`, `busy_count`, `checkpoint_count` | SQLite transaction, busy-contention, and WAL checkpoint counters |
+| `metrics.http_outbound` | `requests`, `conn_new`, `conn_reused`, `errors` | Outbound HTTP dial/TLS new connections, connection reuse ratio (`conn_reused / (conn_new + conn_reused)`), and error counts |
+| `metrics.runtime` | `goroutines`, `heap_alloc_bytes`, `gc_cycles` | Go runtime goroutine count, heap allocation bytes, and GC cycle count |
+
+### Durable Authoring Proposals (`/v2/proposals`)
+
+Companion supports durable proposals for five operations: `source.create`, `source.write`, `kit.scaffold`, `kit.reload`, and `flow.run`.
+The server computes the consequence class, unified diff, declared effects, `intent_digest`, and expiry time.
+
+Approval does not dispatch changes (`Approval != Dispatch`).
+Operator approval moves a proposal from `pending_review` to `approved`.
+The client must call `POST /v2/proposals/{id}/apply` to execute the approved change.
+
+If the process crashes during apply, startup recovery runs before catalog load.
+Recovery moves any interrupted `applying` record to `unknown_outcome` and blocks automatic redispatch.
+
+### Hardened Legacy Closure (`api.hardened`)
+
+When `.sentinel/config.json` sets `api.hardened` to `true`, Companion closes direct `PUT /src/*` writes and unapproved reloads with `APPROVAL_REQUIRED`.
+Legacy Hermes HMAC approvals on `POST /v2/operations` remain supported while `approval.legacy_evidence` is `true`.
 
 ### `POST /v2/operations` Request Schema
 

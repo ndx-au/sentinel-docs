@@ -20,8 +20,8 @@ Sentinel provides one static binary called `sentinel`. It runs Lua workflows as 
 
 The fundamental operating model is:
 
-1. You point Sentinel at a **project directory** (called an SRE -- Sentinel Runtime Environment) using the `-p` flag.
-2. The harness loads all kits, flows, connectors, modules, forms, and pages from that directory.
+1. You point Sentinel at a **project directory** (an SRE, or Sentinel Runtime Environment) using the `-p` flag.
+2. The harness loads all kits, flows, libraries, forms, and pages from that directory.
 3. It starts an HTTP API server that exposes endpoints for executing flows, managing triggers, querying logs, and more.
 4. Optionally, a web dashboard can be started alongside the harness for visual management.
 
@@ -31,7 +31,7 @@ Every command uses a project directory. If you omit `-p`, the command uses the c
 
 - Top-level: `harness`, `dashboard`, `wp-proxy`, `run`, `logs`, `ps`, `db`, `audit`, `backup`, `login`, `logout`, `register`, `license`, `upgrade`, `mcp`, `ccms`, `mesh`, `docs`, `approvals`, `version`.
 - Under `sentinel sre`: `init`, `validate`, `test`, `secret`, `config`, `doctor`, `flow`, `storage`, `bundle`, `kit`.
-- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `register`, `audit`, `version`.
+- Companion binary (`snlite` / `snlitedev`): `sre init`, `sre validate`, `sre test`, `sre kit new`, `sre flow new`, `harness start|stop|status|reload`, `client add|list|rotate|revoke`, `operator init|passwd`, `review [<id>]`, `review --ui`, `approve <id>`, `deny <id>`, `mcp`, `register`, `license status|surrender`, `audit`, `version`.
 
 There is no `sentinel start`. Use `sentinel harness start`.
 
@@ -41,7 +41,7 @@ There is no `sentinel start`. Use `sentinel harness start`.
 
 ### Building from Source
 
-NDX Sentinel is written in Go. You need Go 1.27.1 or later installed on your system.
+NDX Sentinel is written in Go. You need Go 1.27.1+ (1.27.5+ recommended for stdlib security fixes) installed on your system.
 
 **Development build** (Server or Companion):
 
@@ -58,8 +58,11 @@ The `-tags dev` flag enables local development features and bypasses production 
 
 ```bash
 CGO_ENABLED=0 go build -ldflags="-s -w" -o snprod ./cmd/sentinel
-CGO_ENABLED=0 go build -ldflags="-s -w" -o snlite ./cmd/snlite
+CGO_ENABLED=0 go build -ldflags="-s -w -X main.companionPublicKey=<b64>" -o snlite ./cmd/snlite
 ```
+
+Release Companion builds inject the dedicated HQ Ed25519 public key through `-X main.companionPublicKey=<b64>`.
+Companion rejects release builds that omit this key or reuse the Server key.
 
 Native Windows builds are retired. Run NDX Sentinel inside WSL2 on Windows x64 hosts.
 
@@ -86,7 +89,7 @@ These flags are available on every command and subcommand. They are defined as p
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
-| `--project <path>` | `-p` | `.` | Path to the SRE project directory. This is the most important flag -- it tells Sentinel where to find kits, flows, configuration, and databases. Always use an absolute path in scripts and CI/CD pipelines. |
+| `--project <path>` | `-p` | `.` | Path to the SRE project directory. This is the most important flag. It tells Sentinel where to find kits, flows, configuration, and databases. Always use an absolute path in scripts and CI/CD pipelines. |
 | `--debug` | | `false` | Enable debug-level logging. When set, the harness outputs verbose log messages including kit loading details, flow registration, trigger scheduling, and internal state changes. Useful for troubleshooting startup issues or understanding execution flow. |
 | `--json` | | `false` | Output structured JSON instead of human-readable text. When enabled, all log output and command results are formatted as JSON objects. This is essential for scripting, piping output to `jq`, or integrating with log aggregation systems. |
 | `--no-color` | | `false` | Disable ANSI color codes in output. Use this when running in environments that do not support color (CI logs, file redirection, screen readers). |
@@ -147,7 +150,7 @@ These variables are CLI/client only. The harness process ignores them.
 | `SENTINEL_LICENSE_URL` | Override occupy/register HQ. | `https://license.ndx.au` | ndxHQ |
 | `SENTINEL_LICENSE_KEY` | License key for marketplace access. Alternative to storing it in config. | (none) | Overrides `marketplace.license_key` in configuration file. |
 
-There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `dashboard start --sre-location` for dashboard filesystem access.
+There is no `SENTINEL_PROJECT_DIR` or `SENTINEL_SRE_LOCATION` variable. Use `-p` / `--project` for the SRE path. Use `sentinel-dash start --sre-location` for dashboard filesystem access.
 
 ### Precedence Rules
 
@@ -189,7 +192,7 @@ A Git repository can contain multiple SREs in subfolders. The command creates re
 | `--force` | `false` | Overwrite existing scaffold files without prompting. |
 | `--no-input` | `false` | Use all defaults without prompting. In interactive mode, the init command asks for project name, description, and whether to enable vault encryption. |
 
-The wizard **name** field is metadata only -- it populates `sentinel.yaml` but does not affect directory names. The SRE directory is determined solely by the `-p`/`--project` flag.
+The wizard **name** field is metadata only. It populates `sentinel.yaml` and does not change directory names. The SRE directory is determined solely by the `-p`/`--project` flag.
 
 **What it creates:**
 
@@ -288,13 +291,14 @@ Start the harness API server. The harness discovers all kits in the project dire
 | `--mcp-port <int>` | (alias) | Deprecated alias for `--mcp-listen`. |
 | `--mcp-risk <list>` | `""` (effective `read,validate`) | Comma-separated risk classes (`read`,`validate`,`execute`,`write`,`admin`) or `all`. Flag default is empty. Effective ceiling is read+validate unless you override it. |
 | `--mcp-aliases` | `false` | Also register `sentinel_*` tool names (canonical names only by default). |
+| `--pprof-addr <addr>` | `""` | Optional literal loopback address for `net/http/pprof` handlers (`127.0.0.1:<port>` or `[::1]:<port>`). Wildcards, LAN IPs, and hostnames are rejected fail-closed. |
 
 **MCP server:** When `--mcp` is set, MCP clients attach through streamable HTTP at `http://<mcp-bind>:<mcp-listen>/`. Default risk profile is read+validate only. Pass `--mcp-risk all` for execute/write/admin tools. Canonical tool names only unless `--mcp-aliases` / `mcp.aliases`. `flow_run` waits for completion by default. Production mode requires the same auth as the harness API (Bearer token or Ed25519 signature). See **[MCP Agent Integration](/mcp-agent-integration)** for Cursor/Hermes setup, auth, resources, prompts, and the full tool list.
 
 **Required environment variables:**
 
-- `SENTINEL_VAULT_PASSPHRASE` -- Required if the vault database is encrypted.
-- `SENTINEL_STATE_PASSPHRASE` -- Required if `state.encrypt_db` is `true` in config.
+- `SENTINEL_VAULT_PASSPHRASE`: Required if the vault database is encrypted.
+- `SENTINEL_STATE_PASSPHRASE`: Required if `state.encrypt_db` is `true` in configuration.
 
 **Example output:**
 
@@ -517,7 +521,12 @@ Search for and install binary updates from GitHub Releases.
 
 ## Dashboard Commands
 
-The dashboard is a standalone web UI that connects to one or more harness instances. It provides visual management of flows, executions, logs, triggers, kits, forms, and secrets. The dashboard runs as its own HTTP server (default port 9090) and proxies API requests to the attached harness.
+The dashboard is a standalone web UI (`sentinel-dash`) that connects to one or more harness instances. It provides visual management of flows, executions, logs, triggers, kits, forms, and secrets. The dashboard runs as its own HTTP server (default port 9090) and proxies API requests to the attached harness.
+
+The embedded dashboard server is no longer inside `sentinel`.
+Run `sentinel-dash start`, `stop`, `status`, `restart`, and `reload` directly.
+Legacy `sentinel dashboard start|stop|status|restart|reload` commands are deprecated wrappers that forward to `sentinel-dash`.
+Headless profile and keypair commands (`attach`, `detach`, `keygen`, `add-runtime`, `remove-runtime`, `list-runtimes`) remain available under `sentinel dashboard`.
 
 The dashboard's `/rag` page is also the operator surface for Sentinel retrieval. It includes:
 - PostgreSQL connection selection for the RAG backend.
@@ -527,12 +536,12 @@ The dashboard's `/rag` page is also the operator surface for Sentinel retrieval.
 - Modality-aware search and test chat.
 - Lifecycle operations such as backfill, reindex, rebuild indexes, and `Re-embed Stale`.
 
-### dashboard start
+### sentinel-dash start
 
 Start the web dashboard server.
 
 ```bash
-./sentinel dashboard start [host:port] [flags]
+sentinel-dash start [host:port] [flags]
 ```
 
 **Flags:**
@@ -552,50 +561,50 @@ If you do not supply a harness address, the dashboard scans localhost ports 8080
 
 ```bash
 # Start dashboard attached to a harness
-./sentinel dashboard start localhost:8085
+sentinel-dash start localhost:8085
 
 # Start on custom port pointing to a specific harness
-./sentinel dashboard start --port 9091 --harness localhost:9000
+sentinel-dash start --port 9091 --harness localhost:9000
 
 # Start with local SRE path available for file-aware features
-./sentinel dashboard start localhost:8085 --sre-location /home/user/my-project
+sentinel-dash start localhost:8085 --sre-location /home/user/my-project
 
 # Start as background service
-./sentinel dashboard start localhost:8085 --daemon
+sentinel-dash start localhost:8085 --daemon
 ```
 
-### dashboard stop
+### sentinel-dash stop
 
 Stop the running dashboard process.
 
 ```bash
-./sentinel dashboard stop
+sentinel-dash stop
 ```
 
-### dashboard status
+### sentinel-dash status
 
 Display the dashboard status. The output includes whether it runs, its listen port, and its attached harness runtime.
 
 ```bash
-./sentinel dashboard status
+sentinel-dash status
 ```
 
-### dashboard restart
+### sentinel-dash restart
 
 Stop the dashboard and start a fresh process (new PID) on the same port.
 
 ```bash
-./sentinel dashboard restart [--port <int>]
+sentinel-dash restart [--port <int>]
 ```
 
 PID file: `~/.sentinel/dashboard-{port}.pid`.
 
-### dashboard reload
+### sentinel-dash reload
 
 Send SIGUSR1 to the dashboard. It re-reads configuration and reconnects to the harness without a new PID.
 
 ```bash
-./sentinel dashboard reload [--port <int>]
+sentinel-dash reload [--port <int>]
 ```
 
 ### dashboard attach
@@ -678,7 +687,7 @@ List all known runtimes, including both auto-discovered instances (from scanning
 
 ## Kit Management Commands
 
-Kits are the fundamental unit of organization in Sentinel. Each kit is a self-contained directory containing flows, connectors, modules, forms, pages, templates, and assets.
+Kits are the fundamental unit of organization in Sentinel. Each kit is a self-contained directory containing flows, libraries, forms, pages, templates, and assets.
 
 ### kit new
 
@@ -707,8 +716,7 @@ Scaffold a new kit directory with the standard structure.
 {namespace}.{name}/
   kit.yaml                  # Kit manifest (name, version, description)
   fl/                       # Flows directory
-  cn/                       # Connectors directory
-  md/                       # Modules directory
+  lib/                      # Kit-local Lua libraries directory
 ```
 
 **Examples:**
@@ -877,7 +885,7 @@ Show installed bundles and their versions.
 
 ## Flow Management Commands
 
-Flows are the core executable units in Sentinel -- Lua scripts that perform business logic, integrations, and automation.
+Flows are the core executable units in Sentinel. They are Lua scripts that perform business logic, integrations, and automation.
 
 ### flow run
 
@@ -920,23 +928,15 @@ handle-refund         fl/handle-refund.lua
 
 ### flow new
 
-Create a new flow file within a kit. This scaffolds a Lua file with the standard function signatures (`setup`, `main`, `cleanup`, `failed`) and a corresponding `.md` skill twin file. Use `--preset agent` for an opinionated agent starter.
+Create a new flow file within a kit. This scaffolds a Lua flow returning `return function(ctx) ... end` and a corresponding `.md` skill twin file. Use `--preset agent` for an opinionated agent starter.
 
 ```bash
 ./sentinel sre flow new <flow-name> --kit <kit-id> [--preset agent]
 ```
 
-Related presets:
-
-```bash
-./sentinel sre flow new assistant --kit sn.my-kit --preset agent
-./sentinel sre connector new lookup --kit sn.my-kit --preset tool
-./sentinel sre module new knowledge --kit sn.my-kit --preset rag
-```
-
 ### run
 
-Execute a flow immediately. This triggers the flow's `main()` function and returns the result.
+Execute a flow immediately. This invokes the flow's returned `function(ctx)` with `ctx.input` and returns the result.
 
 ```bash
 ./sentinel run <flow-id> [flags]
@@ -952,7 +952,7 @@ Execute a flow immediately. This triggers the flow's `main()` function and retur
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--params-json <json>` | (none) | JSON string of parameters to pass to the flow's `main()` function. |
+| `--params-json <json>` | (none) | JSON string of parameters passed to the flow as `ctx.input`. |
 | `--async` | `false` | Start the flow execution asynchronously and return the execution ID immediately instead of waiting for completion. |
 
 **Examples:**
@@ -979,7 +979,7 @@ Sentinel includes a built-in encrypted vault for storing sensitive values like A
 
 ### secret ls
 
-List all secrets stored in the vault. By default, only metadata (name, creation date, last updated date) is shown -- values are not displayed.
+List all secrets stored in the vault. By default, only metadata (name, creation date, last updated date) is shown. Values are not displayed.
 
 ```bash
 ./sentinel sre secret ls [flags]
@@ -1308,7 +1308,7 @@ The Sentinel Kit Marketplace (SKM) is a repository of published kits. These comm
 
 ### login
 
-Authenticate with the SKM using the OAuth 2.0 Device Code Flow. This is the same flow used by GitHub CLI and similar tools -- you are given a URL and a code to enter in your browser.
+Authenticate with the SKM using the OAuth 2.0 Device Code Flow. This is the same flow used by GitHub CLI and similar tools. You receive a URL and a code to enter in your browser.
 
 ```bash
 ./sentinel login
@@ -1351,9 +1351,9 @@ The command parses and verifies the Ed25519 signature on the key, then stores it
 
 **License key formats:**
 
-- `sk_ce_...` -- Community Edition.
-- `sk_free_...` -- Legacy community / CE prefix.
-- `sk_ent_...` -- Enterprise tier.
+- `sk_ce_...`: Community Edition.
+- `sk_free_...`: Legacy community / CE prefix.
+- `sk_ent_...`: Enterprise tier.
 
 ### register
 
@@ -1386,11 +1386,41 @@ Display information about the currently activated license, including the tier, e
 
 ### license clear
 
-Remove the stored license key from the configuration. This does not revoke the license on the marketplace server -- it only removes the local copy.
+Remove the stored license key from the configuration. This does not revoke the license on the marketplace server. It only removes the local copy.
 
 ```bash
 ./sentinel license clear
 ```
+
+### Companion Registration and Licensing (`snlite`)
+
+NDX Sentinel Companion uses a dedicated Companion v2 trust domain (`ndx_cmp_v2_*`) and signed 72-hour offline reservations.
+
+Export the device identity JSON (`{"instance_id","instance_pubkey","product":"companion"}`):
+
+```bash
+snlite -p /path/to/sre register
+```
+
+Install a Companion v2 credential through standard input or a private file.
+Do not pass credentials as command-line arguments.
+
+```bash
+# Install from stdin
+snlite -p /path/to/sre register --license-stdin < /path/to/companion.key
+
+# Or install from a private file (regular file, not a symlink, owned by current user, mode 0600 or 0400)
+snlite -p /path/to/sre register --license-file /path/to/companion.key
+```
+
+Inspect the Companion lease state or surrender the active lease to free the slot immediately:
+
+```bash
+snlite -p /path/to/sre license status
+snlite -p /path/to/sre license surrender
+```
+
+`snlite -p <path> license status` prints `product`, `build`, `state` (`unregistered`, `registered`, `reserved`, `offline_valid`, `expired`, `surrendered`, or `revoked`), and `edition`.
 
 ---
 
@@ -1578,7 +1608,7 @@ Display help information for any command. Every command and subcommand supports 
 ./sentinel --help
 ./sentinel harness start --help
 ./sentinel sre kit new --help
-./sentinel dashboard start --help
+sentinel-dash start --help
 ```
 
 ### version
@@ -1656,7 +1686,7 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Step 3: Start the harness (dashboard is a separate process)
 ./sentinel harness start -p my-project
 # Harness: http://localhost:8080 (listens on all interfaces; firewall it)
-# Dashboard (loopback only): ./sentinel dashboard start --port 9090
+# Dashboard (loopback only): sentinel-dash start --port 9090
 
 # Step 4: Open the dashboard in your browser
 # Navigate to http://127.0.0.1:9090 to see the UI (loopback only)
@@ -1790,8 +1820,8 @@ curl -H "Authorization: Bearer <your-token>" https://localhost:8443/hl
 3. **Use `--json` for scripting** to get structured, parseable output that can be piped to `jq` or processed by other tools.
 4. **Enable `--debug` when troubleshooting** to see detailed internal logging of kit loading, flow registration, and execution steps.
 5. **Run `audit` regularly** to catch configuration issues, missing files, and structural problems before they cause runtime errors.
-6. **Use `--force-reset` sparingly** -- it kills all matching processes and deletes PID files. Only use when a clean shutdown failed.
+6. **Use `--force-reset` sparingly**: It kills all matching processes and deletes PID files. Only use it when a clean shutdown fails.
 7. **Back up data before major changes**. Use `db backup` for kit SQLite files. Use `backup` commands for PostgreSQL or folder plans.
 8. **Test flows before scheduling them** with cron triggers. First, use `sentinel run` manually. Make sure that the result is correct.
 9. **Use daemon mode in production** (`--daemon`). Manage the process with systemd, supervisord, or another service manager.
-10. **Keep the binary and SRE separate** -- Store the Sentinel binary in `/usr/local/bin` or another directory outside the SRE.
+10. **Keep the binary and SRE separate**: Store the Sentinel binary in `/usr/local/bin` or another directory outside the SRE.

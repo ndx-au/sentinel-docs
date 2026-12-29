@@ -30,7 +30,7 @@ You write workflow logic in Lua. Sentinel runs the workflows and manages their t
 - **Git-native by design.** Your entire project lives in a plain directory that you commit to Git. There is no separate database of workflow definitions, no export/import dance, no configuration drift. Git is the source of truth.
 - **Single binary deployment.** The `sentinel` binary embeds Lua, SQLite, an encrypted vault, a web server, and a cron scheduler. A WebSocket bus is available when `ws.enabled` is true in `.sentinel/config.json`. You copy the binary to a host and point it at an SRE folder.
 - **AI-first architecture.** Every code file gets an auto-generated `.md` "skill twin" that provides persistent context for AI agents. The HTTP API uses a brevity regime (short two-character endpoints like `/fl`, `/ex`, `/lg`) optimized for token-efficient consumption by language models. Sentinel is designed to be operated by humans and AI agents equally well.
-- **Kit-based modularity.** Logic is organized into "kits" -- self-contained directories with their own flows, forms, databases, connectors, and web pages. Kits are the unit of reuse: you can share them, install them from a marketplace, or compose multiple kits in one project.
+- **Kit-based modularity.** Logic is organized into "kits", which are self-contained directories with their own flows, libraries, forms, databases, and web pages. Kits are the unit of reuse: you can share them, install them from a marketplace, or compose multiple kits in one project.
 
 ---
 
@@ -53,9 +53,9 @@ You do not modify the harness. It is a compiled binary that you download or buil
 
 ### The SRE (Sentinel Runtime Environment)
 
-The SRE is just a folder -- your project directory. It contains:
-- `sentinel.yaml` -- your project's identity (name, version, description).
-- `.sentinel/` -- machine-local state (configuration, vault, databases) that is gitignored.
+The SRE is a plain folder (your project directory). It contains:
+- `sentinel.yaml`: Your project's identity (name, version, description).
+- `.sentinel/`: Machine-local state (configuration, vault, databases) that is gitignored.
 - Kit directories (for example `sn.core-agent/`, `acme.billing/`) containing all your logic.
 
 A Git repository can contain multiple SREs in subfolders. The default model places one SRE at the repository root. You can use `-p` to place each SRE in a subdirectory. Examples include `sentinel sre init -p central --wp-central` and `sentinel sre init -p edge --wp-edge`.
@@ -66,7 +66,7 @@ New projects from `sentinel sre init` contain repository files (`CLAUDE.md`, `.g
 
 ### Kits
 
-Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, connectors, modules, forms, pages).
+Kits are the organizational unit. Rather than throwing all your Lua scripts into one directory, you group related logic into kits. Each kit is a directory with a `kit.yaml` manifest and subdirectories for different types of content (flows, libraries, forms, pages).
 
 Kit directories follow a `{namespace}.{name}` naming convention. For example, `sn.core-agent` is a starter kit in the `sn` namespace. Example custom kits include `acme.billing` for billing and `acme.notifications` for notifications.
 
@@ -93,21 +93,21 @@ Triggers connect flows to events. A flow without a trigger can still be run manu
 
 ### Everything is Git-Tracked
 
-Because the SRE is a plain folder, you simply `git init`, commit your files, and push. The `.sentinel/` directory is automatically gitignored (it contains machine-specific state like databases and vault files). Everything else -- your flows, kit manifests, forms, pages, connector definitions -- lives in Git. Deployment is `git pull` followed by a restart.
+Because the SRE is a plain folder, you run `git init`, commit your files, and push. The `.sentinel/` directory is automatically gitignored because it contains machine-specific state such as databases and vault files. Everything else (your flows, libraries, kit manifests, forms, and pages) lives in Git. Deployment is `git pull` followed by a restart.
 
 ---
 
 ## Prerequisites
 
 **Required:**
-- **Git** -- Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
+- **Git:** Must be installed and available in your PATH. Sentinel uses Git for version tracking, the dashboard's git operations panel, and hot-reload change detection.
 
 **Operating system support:**
-- **Linux (`amd64` / `arm64`)** -- Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
-- **macOS (`arm64`, Apple Silicon)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion.
-- **OpenBSD 8.0 (`amd64`)** -- Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only; use `/hl` or `/v2/health/live` on OpenBSD.
-- **FreeBSD (`amd64` / `arm64`)** -- Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
-- **Windows** -- Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
+- **Linux (`amd64` / `arm64`):** Verified for NDX Sentinel Server (`snprod`/`sndev`) and NDX Sentinel Companion (`snlite`/`snlitedev`).
+- **macOS (`arm64`, Apple Silicon):** Verified for NDX Sentinel Server and NDX Sentinel Companion.
+- **OpenBSD 8.0 (`amd64`):** Verified for NDX Sentinel Server and NDX Sentinel Companion (`CGO_ENABLED=0`). `sentinel ps` is Linux-only. Use `/hl` or `/v2/health/live` on OpenBSD.
+- **FreeBSD (`amd64` / `arm64`):** Supported for Server CLI, harness, and NDX-IP mesh (`CGO_ENABLED=0`).
+- **Windows:** Native Windows builds are retired. Run NDX Sentinel inside WSL2 Linux.
 
 **Not required for core orchestration:**
 - No Docker, no container runtime.
@@ -128,7 +128,7 @@ This walkthrough takes you from zero to a running Sentinel instance with an exec
 Download the pre-built binary for your platform, or build from source:
 
 ```bash
-# If building from source (requires Go 1.26.10+):
+# If building from source (requires Go 1.27.1+, 1.27.5+ recommended for stdlib security fixes):
 go build -tags dev -o sentinel ./cmd/sentinel
 
 # Verify it works:
@@ -137,7 +137,22 @@ go build -tags dev -o sentinel ./cmd/sentinel
 # Release builds substitute the git tag. There is no build-date suffix.
 ```
 
-Native Windows builds are retired; on Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
+Native Windows builds are retired. On Windows x64 hosts, run the Linux binary inside WSL2. All subsequent examples use `sentinel` (substitute `sndev`, `snprod`, `snlite`, or `snlitedev` as needed).
+
+Production Companion binaries (`snlite`) use a separate registration flow:
+
+```bash
+# Export device identity JSON ({"instance_id","instance_pubkey","product":"companion"})
+snlite -p ./my-project register
+
+# Install a Companion v2 credential through stdin or a private 0600 file
+snlite -p ./my-project register --license-stdin < ./companion.key
+# Or: snlite -p ./my-project register --license-file ./companion.key
+
+# Inspect status or surrender the lease when done
+snlite -p ./my-project license status
+snlite -p ./my-project license surrender
+```
 
 ### 2. Initialize a New Project
 
@@ -149,16 +164,16 @@ sentinel sre init
 **What this does:** The `init` command runs at the repository root (current working directory). It creates two categories of files:
 
 **Repo-level files** (written to cwd, skipped if they already exist):
-- `CLAUDE.md` -- AI assistant orientation for the project.
-- `.claude/skills/` -- built-in SRE guidance skills.
-- `.gitignore` -- Ignores `.sentinel/` and `_data/` directories.
-- `.gitattributes` -- Line ending normalization.
+- `CLAUDE.md`: AI assistant orientation for the project.
+- `.claude/skills/`: Built-in SRE guidance skills.
+- `.gitignore`: Ignores `.sentinel/` and `_data/` directories.
+- `.gitattributes`: Line ending normalization.
 
 **SRE-level files** (written to the path specified by `-p`/`--project`, defaults to `.`):
-- `sentinel.yaml` -- The project manifest. Contains the project name, description, and version. This file is git-tracked and defines your project's identity.
-- `.sentinel/config.json` -- Machine-local configuration (API port, log level, TLS configuration). This is gitignored because it varies per deployment.
-- `.sentinel/harness.env.example` and `.env.example` -- operator env templates.
-- `.sentinel/vault.db` -- The encrypted secret vault (created at init if a passphrase is set, otherwise on first secret write).
+- `sentinel.yaml`: The project manifest. Contains the project name, description, and version. This file is git-tracked and defines your project's identity.
+- `.sentinel/config.json`: Machine-local configuration (API port, log level, TLS configuration). This is gitignored because it varies per deployment.
+- `.sentinel/harness.env.example` and `.env.example`: Operator environment templates.
+- `.sentinel/vault.db`: The encrypted secret vault (created at init if a passphrase is set, otherwise on first secret write).
 - No kits unless you pass `--starter-kits`, `--with-bundle`, `--with-kit`, `--wp-central`, or `--wp-edge`. The `core` bundle from sre-init includes kits such as `sn.core-agent/`.
 - Optional WordPress profiles: `sentinel sre init --wp-central` installs `sn.wp-central/` and `sn.wp-preview/`. `sentinel sre init --wp-edge` installs `sn.wp-edge/`. Profile flags skip the interactive wizard.
 - Optional post-init provisioning: `sentinel sre init ... --with-kit acme.foo,acme.bar` and `sentinel sre init ... --with-bundle core,wp-central`.
@@ -185,7 +200,7 @@ sentinel harness start
 1. The harness reads `sentinel.yaml` from the specified path to identify the project.
 2. It loads `.sentinel/config.json` for machine-local configuration (including the port and logging).
 3. It scans the SRE directory for kit directories (any folder matching the `{namespace}.{name}` pattern with a `kit.yaml` file).
-4. For each discovered kit, it loads flows from `fl/`, registers connectors from `cn/`, loads modules from `md/`, and indexes forms from `fm/`.
+4. For each discovered kit, it loads flows from `fl/`, loads libraries from `lib/` and `shared/`, and indexes forms from `fm/`.
 5. It parses trigger definitions and schedules cron jobs, registers webhook endpoints, and subscribes to event channels.
 6. It starts the HTTP API server on the configured port (default 8080). The process listens on all interfaces (`:8080`). Firewall unused exposure.
 7. If `ws.enabled` is true, it starts the WebSocket bus for real-time event streaming.
@@ -214,19 +229,13 @@ This hits the health endpoint (`/hl`) and returns a structured JSON response sho
 
 ### 4. Start the Dashboard (Optional)
 
-Open a second terminal:
+Open a second terminal and run the standalone `sentinel-dash` binary:
 
 ```bash
-sentinel dashboard start localhost:8080
+sentinel-dash start localhost:8080
 ```
 
 **What this does:** The command starts a web UI on port 9090 and attaches it to the selected harness. The dashboard is a BFF (Backend For Frontend) proxy. It provides controls for flows, executions, kits, files, and monitoring. It communicates with the harness API.
-
-You can also use the longer form:
-
-```bash
-sentinel dashboard start localhost:8080
-```
 
 Open your browser to `http://127.0.0.1:9090` to see the dashboard. The dashboard binds **loopback only** (`127.0.0.1`). Remote operators need a tunnel into that namespace.
 
@@ -365,9 +374,9 @@ A kit is a self-contained directory that groups related logic, data, and UI toge
 **Naming convention:**
 
 Kit directories follow the `{namespace}.{name}` pattern:
-- `sn.core-agent` -- namespace "sn" (Sentinel built-in), name "core-agent".
-- `acme.billing` -- namespace "acme" (your organization), name "billing".
-- `acme.notifications` -- namespace "acme", name "notifications".
+- `sn.core-agent`: Namespace "sn" (Sentinel built-in), name "core-agent".
+- `acme.billing`: Namespace "acme" (your organization), name "billing".
+- `acme.notifications`: Namespace "acme", name "notifications".
 
 The namespace helps avoid naming collisions when combining kits from different sources (your own, the marketplace, third parties).
 
@@ -376,18 +385,17 @@ The namespace helps avoid naming collisions when combining kits from different s
 ```
 acme.billing/
   kit.yaml           # Kit manifest (name, description, version, dependencies)
-  fl/                # Flows -- Lua scripts that do work
+  fl/                # Flows: Lua scripts that do work
     invoice.lua
     invoice.lua.md   # Skill twin (auto-generated, AI context)
     payment.lua
     payment.lua.md
-  cn/                # Connectors -- reusable service wrappers
+  lib/               # Kit-local Lua libraries (loaded with require("<name>"))
     stripe.lua
-  md/                # Modules -- shared Lua libraries
     currency.lua
-  fm/                # Forms -- YAML-defined web forms
+  fm/                # Forms: YAML-defined web forms
     new-invoice.yaml
-  pg/                # Pages -- YAML-defined web UI pages
+  pg/                # Pages: YAML-defined web UI pages
     dashboard.yaml
   tp/                # Go HTML templates (kit pages / fcms render)
     home.gohtml
@@ -406,7 +414,7 @@ description: Invoice and payment processing workflows
 version: 1.0.0
 ```
 
-Flows are auto-discovered from `fl/` -- you do NOT list them in kit.yaml.
+Flows are auto-discovered from `fl/`. You do NOT list them in `kit.yaml`.
 
 ### Triggers
 
@@ -451,14 +459,14 @@ queued --> running --> completed
 ```
 
 **What gets tracked:**
-- **Execution ID** -- unique identifier (for example `exec_abc123`).
-- **Flow ID** -- which flow ran (for example `sn-core-agent:hello`).
-- **Status** -- `queued`, `running`, `completed`, or `failed`.
+- **Execution ID:** Unique identifier (for example `exec_abc123`).
+- **Flow ID:** Which flow ran (for example `sn-core-agent:hello`).
+- **Status:** `queued`, `running`, `completed`, or `failed`.
 - **Start time** and **end time**.
-- **Trigger type** -- what caused the execution (manual, cron, webhook, event, form).
-- **Logs** -- all `sn.log.*` output, stored and streamable through SSE.
-- **Return value** -- whatever the flow function returned, serialized to JSON.
-- **Error** -- if failed, the error message.
+- **Trigger type:** What caused the execution (manual, cron, webhook, event, form).
+- **Logs:** All `sn.log.*` output, stored and streamable through SSE.
+- **Return value:** Whatever the flow function returned, serialized to JSON.
+- **Error:** If failed, the error message.
 
 Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable operations in `.sentinel/control.db`) and are queryable through the API.
 
@@ -466,7 +474,7 @@ Executions are stored in `.sentinel/state.db` (and Control v2 `/v2/*` durable op
 
 Secrets are encrypted key-value pairs for storing sensitive data like API keys, passwords, and tokens.
 
-**Storage:** Secrets live in `.sentinel/vault.db`, encrypted with AES-256-GCM. This file is gitignored -- secrets never enter version control.
+**Storage:** Secrets live in `.sentinel/vault.db`, encrypted with AES-256-GCM. This file is gitignored so secrets never enter version control.
 
 **Setting secrets:**
 
@@ -602,7 +610,7 @@ Key observations:
 - SRE-level files (sentinel.yaml, .sentinel/, kits) live in the SRE path specified by `-p` (defaults to `.` for 1:1 mode).
 - Everything under `.sentinel/` is gitignored. It contains databases, secrets, and machine-specific configuration.
 - Everything else is git-tracked. Your flows, kit manifests, forms, pages, and skill twins all live in version control.
-- Kit directories are flat at the SRE root. There is no nested hierarchy -- kits sit side by side.
+- Kit directories are flat at the SRE root. There is no nested hierarchy, and kits sit side by side.
 - Flow auto-discovery means you never need to register a flow anywhere. Just put a `.lua` file in a kit's `fl/` directory.
 
 ---
@@ -827,12 +835,12 @@ Use this table to select the next guide for your task:
 
 ## Getting Help
 
-- **Health check** -- `curl http://localhost:8080/hl` returns a structured status of all subsystems.
-- **CLI help** -- `sentinel --help` or `sentinel [command] --help` for any subcommand.
-- **Real-time logs** -- View in the dashboard or stream through `curl http://localhost:8080/ex/{id}/lg`.
-- **System specs** -- Machine-readable YAML files live in the harness repo (`github.com/ndx-au/sentinel`, directory `system-specs/`). They are not in this docs tree.
-- **Troubleshooting** -- See [Troubleshooting and FAQ](/troubleshooting-faq) for common issues and solutions.
-- **Documentation hub** -- Return to the [Documentation Index](/index) for the full list of guides.
+- **Health check:** `curl http://localhost:8080/hl` returns a structured status of all subsystems.
+- **CLI help:** `sentinel --help` or `sentinel [command] --help` for any subcommand.
+- **Real-time logs:** View in the dashboard or stream through `curl http://localhost:8080/ex/{id}/lg`.
+- **System specs:** Machine-readable YAML files live in the harness repo (`github.com/ndx-au/sentinel`, directory `system-specs/`). They are not in this docs tree.
+- **Troubleshooting:** See [Troubleshooting and FAQ](/troubleshooting-faq) for common issues and solutions.
+- **Documentation hub:** Return to the [Documentation Index](/index) for the full list of guides.
 
 ---
 
