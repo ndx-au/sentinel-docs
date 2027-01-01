@@ -6,7 +6,7 @@ tags: [sentinel, documentation, notebooklm]
 status: stable
 generated:
   by: "process:bundle_docs"
-  at: "2026-12-29T15:08:17Z"
+  at: "2027-01-01T22:15:37Z"
 sources:
   - id: index
     resource: ../sn.docs/ct/index.md
@@ -6967,6 +6967,54 @@ Used when `sentinel harness start --mcp` is set. Empty `risk_classes` means the 
 | `mcp.clients` | object[] | `[]` | Per-identity overlays (`name`, `match`, `risk_classes`, allow/deny lists). |
 
 ---
+
+### Managed signage on Sentinel Server (pending RC)
+
+These settings describe a pending release candidate. Production pin review and installed interoperability with HQ are still open. SQLite remains the default kit store. Enabling player licensing and granting a kit PostgreSQL access are independent decisions.
+
+#### Installation approval and reporting
+
+Use an approved Server build and complete verified sign-in in the HQ browser session. Keep the approval code private. HQ determines the account from the approved installation. Never pass account credentials or browser cookies to the launcher or gateway.
+
+The installed release catalog fixes the HQ origin, issuer, environment and public verification keys. CLI flags, environment variables, SRE files, installer records and service responses cannot override trust. Development builds have an empty catalog. A missing player pin disables the optional socket. Use a gateway built for the same reviewed player key.
+
+The free RC reports starts, heartbeats and stops, including offline activity on reconnect. HQ retains usage history for 90 days. Sentinel checks that each delivery receipt matches the signed event and any reported gap. A receipt acknowledges reporting only. Server admission still requires a valid lease. See [Sentinel #219](https://github.com/ndx-au/sentinel/issues/219).
+
+#### Local player administration and proof
+
+Leave `SENTINEL_SIGNAGE_SOCKET` unset to keep the listener off. To opt in, run Server and the local gateway under a dedicated account. Every process with that UID can use the socket. Keep unrelated workloads off the account.
+
+Set these variables in the Server process environment before startup.
+
+| Variable | Required value |
+|---|---|
+| `SENTINEL_SIGNAGE_SOCKET` | Absolute canonical Unix socket path in a dedicated account-owned directory outside Git with mode `0700`. Give the gateway the same path. |
+| `SENTINEL_SIGNAGE_NETWORK_ID` | Enrolled network ID, exactly 64 lowercase hexadecimal digits. |
+| `SENTINEL_SIGNAGE_GATEWAY_ID` | Enrolled gateway ID, exactly 64 lowercase hexadecimal digits. |
+
+After admission, check that Server created the socket with mode `0600`. Unsafe paths, invalid IDs or bind errors leave signage unavailable. Keep the socket local. Never proxy it over HTTP.
+
+Use the gateway to issue, renew or release a player seat. Each registrant gets one free player across all Servers. Additional players require entitlement. A conflict (409) can indicate a seat limit or hold. Keep the installation key on Server and transfer grants privately. Exclude grants, codes and credentials from logs, tickets and command arguments.
+
+Server denies proof without a valid bound assertion and current authority. A channel proof lasts at most 60 seconds and expires by both the grant and lease deadlines. An offline peer may miss a release until reconnect or expiry. Keep clocks synchronized.
+
+Track [Sentinel #227](https://github.com/ndx-au/sentinel/issues/227), [Sentinel PR #229](https://github.com/ndx-au/sentinel/pull/229), [ndxHQ #158](https://github.com/ndx-au/ndxHQ/issues/158) and [ndxHQ PR #159](https://github.com/ndx-au/ndxHQ/pull/159).
+
+#### Optional PostgreSQL grant for a kit
+
+For PostgreSQL, register a managed pool named `signage` in **Databases**. Use a dedicated least-privilege role and private schema. Configure the kit for PostgreSQL and run its migrations against the same schema. Keep connection credentials in the vault and supply only the pool name to Lua.
+
+Grant the exact kit ID access in `.sentinel/kit-pools.json`. Server must own the directory (mode `0700`) and the single-link regular file (mode `0600`). Merge this entry with any existing grants.
+
+```json
+{
+  "ndx.signage": ["signage"]
+}
+```
+
+Restart Server to load grants. Verify that the kit's `status` flow reports `ready=true`, `store=postgres` and `version=1`. An absent file grants no named pools. Invalid configuration fails provider initialization. A missing grant, mismatched kit or unavailable pool returns `capability.unavailable`. Server admission and read-only rules still apply.
+
+All kits sharing a pool inherit its role privileges. Grants follow the pool name across replacement. Remove the grant and restart before reusing a name for another trust boundary. See [Sentinel #228](https://github.com/ndx-au/sentinel/issues/228).
 
 ### Environment Variables
 
